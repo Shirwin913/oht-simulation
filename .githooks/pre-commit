@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# commit 前自動重建 js/app.bundle.js，避免線上版還在用舊的合併檔
+# 啟用方式（只要做一次）：git config core.hooksPath .githooks
+set -e
+bash ./build.sh
+git add js/app.bundle.js index.html

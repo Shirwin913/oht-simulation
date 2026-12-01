@@ -1,7 +1,7 @@
 // traveldemo.js — 走行與分岔 3D 示範（嵌在「看軌道」教學視窗的「1. 認識走行機構」）
 // createTravelDemo(root)：在 root 裡放控制列＋3D 畫面，回傳 { dispose }。
 // 只在畫面有變化時才畫（不跑常駐迴圈），離開這一章／關掉視窗就 dispose() 釋放 WebGL，不會多吃 GPU。
-// 走行機構模型（OHTTravelModel）跟全廠模擬共用 travel_mechanism.js；軌道與導軌位置是示意，不是製造尺寸。
+// 走行機構模型：有載入 travel_detail.js 就用精細版（只在演示用），沒有就用全廠共用的 travel_mechanism.js 簡化版；軌道與導軌位置是示意，不是製造尺寸。
 function createTravelDemo(root, opts = {}) {
   // opts.controls === false：不顯示播放控制列（給教學章節用 set() 一步步帶），只留上手／下手燈號
   const T = THREE;
@@ -29,13 +29,16 @@ function createTravelDemo(root, opts = {}) {
   const railMat = new T.MeshStandardMaterial({ color: 0xb7c9d4, transparent: true, opacity: .16, depthWrite: false, side: T.DoubleSide });
   const own = [metal, railMat];   // 自己建的材質／幾何，dispose 時一起釋放（走行機構模型的幾何是共用的，不在這裡釋放）
 
-  const units = [OHTTravelModel.create(.42), OHTTravelModel.create(-.42)];   // 前、後兩組走行部
+  // 演示用精細版走行模組（travel_detail.js）；沒載入就退回全廠用的簡化版。
+  // 精細版：前面那組轉 180°，兩組的電控面互相朝內；連接座比較長，車廂要多往下 0.10 m
+  const TM = typeof OHTTravelDetail !== 'undefined' ? OHTTravelDetail : OHTTravelModel, detail = TM !== OHTTravelModel;
+  const units = [TM.create(.42, -1), TM.create(-.42)];   // 前、後兩組走行部
   units.forEach(u => scene.add(u));
   const box = (parent, w, h, d, material, x = 0, y = 0, z = 0) => { const g = new T.BoxGeometry(w, h, d), m = new T.Mesh(g, material); own.push(g); m.position.set(x, y, z); parent.add(m); return m; };
 
   let p = 1, yaw = .70, pitch = .48, distance = 2.5, focusZ = 0, focusX = 0, drag = null, dead = false;
   const pan = new T.Vector3();                                           // 平移：看的中心點從走行部移開多少（右鍵／Shift 拖曳）
-  const setPose = () => { for (const u of units) OHTTravelModel.setHand(u, p); };
+  const setPose = () => { for (const u of units) TM.setHand(u, p); };
   function render() {
     if (dead || !renderer.domElement.isConnected) return;
     const fy = showBody ? -.45 : .30, dist = distance * (showBody ? 1.8 : 1);   // 有車廂時鏡頭拉遠、看的位置往下
@@ -126,7 +129,8 @@ function createTravelDemo(root, opts = {}) {
   sweep([[.257, .78], [.302, .78], [.302, .54], [.257, .54]], guideMat, true, -.40, 1.36);
   sweep([[.248, .78], [.266, .78], [.266, .67], [.248, .67]], guideMat, false, -.40, 1.36);
   box(turnRail, .12 * .52, .025 * .52, .20 * .52, guideMat, .225 * .52, .79 * .52 - .122, -.30 * .52);
-  const bodyLink = box(scene, .23, .06, 1.2, metal, 0, -.32, 0);   // 前後走行部之間的車身連桿（示意；顯示車廂時藏起來）
+  const LINK_Y = detail ? -.42 : -.32, BODY_Y = detail ? -.10 : -.06;
+  const bodyLink = box(scene, .23, .06, 1.2, metal, 0, LINK_Y, 0);   // 前後走行部之間的車身連桿（示意；顯示車廂時藏起來）
   // 車廂：在全廠模擬裡（有 vehicle.js 的外殼模型）才做得出來，跟全廠的天車用同一份幾何和材質（不在這裡釋放）
   const canBody = typeof VG !== 'undefined' && typeof MODEL !== 'undefined' && typeof END_X !== 'undefined';
   let showBody = false, bodyG = null;
@@ -139,11 +143,33 @@ function createTravelDemo(root, opts = {}) {
     });
     const rail = new T.BoxGeometry(2 * (END_X - END_T / 2) + .04, .04, .05), stage = new T.BoxGeometry(1.12, .05, .92); own.push(rail, stage);
     [-1, 1].forEach(k => add(new T.Mesh(rail, VG.gray), 0, BODY_BOT + .02, k * .47));     // 底部連接框
-    add(new T.Mesh(stage, VG.gray), 0, -.265, 0);                                           // 側移固定節
+    add(new T.Mesh(stage, VG.gray), 0, -.26, 0);                                            // 側移固定節（貼齊車頂板，原本 -.265 懸空 5 mm）
     add(new T.Mesh(MODEL.near.shift, MODEL.mat), 0, UNIT_DY, 0);                            // 側移＋捲揚單元
     const grip = add(new T.Group(), 0, GRIP_REST, 0); grip.add(new T.Mesh(MODEL.near.grip, MODEL.mat));
     for (const k of [-1, 1]) { const f = new T.Mesh(VG.clawGeo, VG.clawMat); if (k < 0) f.rotation.y = Math.PI; grip.add(f); }
+    if (detail) roofParts(g);
     scene.add(g); return g;
+  }
+  // 精細版才加的車頂零件（座標是車廂本地；來源 OHT_Travel_Model_V31）：
+  //   集電器：工字形斷面，沿車頭方向擺在車頂上；光學模組：灰殼＋紅窗、套在 U 形鈑金罩裡，罩腳站在集電器頂面，
+  //   背面出線接到後面那組走行部的光纖放大器（接哪裡是推測）
+  function roofParts(g) {
+    const mk = (color, metalness, roughness) => { const m = new T.MeshStandardMaterial({ color, metalness, roughness }); own.push(m); return m; };
+    const colM = mk(0x202327, .35, .43), gm = mk(0x8d9296, .25, .5), fm = mk(0x50565b, .2, .5), lm = mk(0x15171a, .4, .4), rm = mk(0x8b101b, .2, .22), sm = mk(0xb8bec3, .7, .35), cm = mk(0x3c4146, .1, .6);
+    const L = .48, w = .23, n = .19, h = .085, t = .014, roofY = -.165;
+    const prof = new T.Shape(), pts = [[-w, 0], [w, 0], [w, t], [n, t], [n, h - t], [w, h - t], [w, h], [-w, h], [-w, h - t], [-n, h - t], [-n, t], [-w, t]];
+    prof.moveTo(...pts[0]); pts.slice(1).forEach(q => prof.lineTo(...q)); prof.closePath();
+    const cg = new T.ExtrudeGeometry(prof, { depth: L, bevelEnabled: false }); cg.rotateY(Math.PI / 2); cg.translate(-L / 2, roofY, 0); own.push(cg);
+    g.add(new T.Mesh(cg, colM));
+    const dy = .10;   // V31 裡光學模組的座標是以走行部為準、車廂往下 0.10，換成車廂本地要加回來
+    const part = (geo, m, x, y, z) => { own.push(geo); const o = new T.Mesh(geo, m); o.position.set(x, y + dy, z); g.add(o); return o; };
+    const bx = (a, b, c, m, x, y, z) => part(new T.BoxGeometry(a, b, c), m, x, y, z);
+    bx(.13, .12, .10, gm, 0, .015, .16); bx(.112, .085, .012, fm, 0, .015, .215); bx(.09, .065, .006, rm, 0, .015, .2235); bx(.004, .065, .007, fm, 0, .015, .2237);
+    part(new T.CylinderGeometry(.026, .026, .07, 24), lm, 0, -.08, .16); part(new T.CylinderGeometry(.03, .03, .022, 24), lm, 0, -.095, .16);
+    bx(.142, .004, .11, sm, 0, .077, .16);
+    for (const s of [-1, 1]) { bx(.004, .257, .11, sm, s * .069, -.0515, .16); bx(.03, .004, .11, sm, s * .082, -.178, .16); }
+    part(new T.TubeGeometry(new T.CatmullRomCurve3([[-.03, .02, .10], [-.03, .02, .072], [-.07, .035, .075], [-.11, .065, .11], [-.145, .062, .148], [-.17, .06, .151]].map(q => new T.Vector3(q[0], q[1] + dy, q[2]))), 40, .006, 8, false), cm, 0, -dy, 0);
+    part(new T.CylinderGeometry(.011, .011, .02, 16), lm, -.03, .02, .10).rotation.x = Math.PI / 2;
   }
 
   // ---------- 路線播放 ----------
@@ -162,15 +188,15 @@ function createTravelDemo(root, opts = {}) {
       //（下手走彎路 → 貼著彎導軌外側；上手直行 → 貼著直導軌內側），導軌在 +側
       const s = center + (i ? -1 : 1) * .42 / .52, inGuide = s > -.40 && s < 1.36;
       const touch = inGuide && (curvedRoute ? p < .5 : p > .5);
-      OHTTravelModel.roll(units[i], center * .52, side => touch && side > 0);
+      TM.roll(units[i], center * .52, side => touch && side > 0);
     });
     focusX = (front.x + rear.x) * .26; focusZ = (front.z + rear.z) * .26;
     const dx = front.x - rear.x, dz = front.z - rear.z;
-    bodyLink.position.set(focusX, -.32, focusZ); bodyLink.scale.z = Math.hypot(dx, dz) * .52 / 1.2; bodyLink.rotation.y = Math.atan2(dx, dz);
+    bodyLink.position.set(focusX, LINK_Y, focusZ); bodyLink.scale.z = Math.hypot(dx, dz) * .52 / 1.2; bodyLink.rotation.y = Math.atan2(dx, dz);
     bodyLink.visible = !showBody;
     const bodyYaw = Math.atan2(-dz, dx);
-    units.forEach(u => { let r = bodyYaw - u.rotation.y; r = Math.atan2(Math.sin(r), Math.cos(r)); OHTTravelModel.mountYaw(u, r); });   // 回轉軸承以下固定在車身上：轉回車身方向
-    if (bodyG) { bodyG.visible = showBody; bodyG.position.set(focusX, -.06, focusZ); bodyG.rotation.y = bodyYaw; }   // 車廂跟著前後走行部中點、朝行進方向
+    units.forEach(u => { let r = bodyYaw - u.rotation.y; r = Math.atan2(Math.sin(r), Math.cos(r)); TM.mountYaw(u, r); });   // 回轉軸承以下固定在車身上：轉回車身方向
+    if (bodyG) { bodyG.visible = showBody; bodyG.position.set(focusX, BODY_Y, focusZ); bodyG.rotation.y = bodyYaw; }   // 車廂跟著前後走行部中點、朝行進方向
     const hand = curvedRoute ? '下手' : '上手';
     status.textContent = q < .04 ? '依下一個分岔路線，準備切換至' + hand : q < .15 ? '前後八顆換手輪同步切換至' + hand : q < .20 ? hand + '已完成，尚未進入導軌'
       : center + .60 <= 0 ? hand + '保持到位，進入分岔導軌'

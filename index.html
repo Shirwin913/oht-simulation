@@ -158,33 +158,49 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
-<script src="js/rng.js?v=fc291fc18429"></script>
 <script src="js/vehicle_model.js?v=dd110a72b6d9"></script>
-<script src="js/config.js?v=3db3862aa97c"></script>
-<script src="js/network.js?v=abd986b26b4d"></script>
-<script src="js/scene.js?v=efd21f38c6c8"></script>
-<script src="js/travel_mechanism.js?v=92e056e27bcd"></script>
-<script src="js/track.js?v=22fc03757a5c"></script>
-<script src="js/factory.js?v=a4e0614d8d65"></script>
-<script src="js/detail.js?v=c5f4ec9ffb63"></script>
-<script src="js/foup.js?v=d54edc882231"></script>
-<script src="js/process.js?v=7e3bd2fff189"></script>
-<script src="js/vehicle.js?v=8cf6a0bc5d58"></script>
-<script src="js/simulation.js?v=8819b5f7e708"></script>
-<script src="js/alarms.js?v=ae1d4660d22b"></script>
-<script src="js/maintenance.js?v=61ffb9e99f4a"></script>
-<script src="js/comm.js?v=4d20e98a3362"></script>
-<script src="js/hmi.js?v=8b532959dd6b"></script>
-<script src="js/hmi_detail.js?v=2b58d7401742"></script>
-<script src="js/ntb.js?v=da18e0f7c5fd"></script>
-<script src="js/ui.js?v=9296ef6ebbd7"></script>
-<script src="js/walk.js?v=aa0aa0ac6fa8"></script>
-<script src="js/tour.js?v=b95e43435dd5"></script>
-<script src="js/bench.js?v=db960b3cc62b"></script>
-<script src="js/handdemo.js?v=2b644d0701b5"></script>
-<script src="js/traveldemo.js?v=7c21f12df23c"></script>
-<script src="js/e84demo.js?v=422a058ee327"></script>
-<script src="js/event_log.js?v=be298656496b"></script>
-<script src="js/main.js?v=c9171612e0e6"></script>
+<script>
+// 載入程式：
+//   線上（GitHub Pages）→ 只載入一個合併檔 js/app.bundle.js（一次請求，比 28 個檔案一個一個抓快很多）
+//   開發（直接開本機的 index.html，或網址加 ?dev）→ 一個一個載入 js/ 裡的原始檔，改完重新整理就看得到
+// 合併檔由 build.sh 產生（commit 時 .githooks/pre-commit 會自動跑）。新增或調整 js 檔，只要改下面這份清單（順序就是載入順序）
+(function () {
+  var files = [
+  // BUNDLE-FILES-START
+  'rng.js',
+  'config.js',
+  'network.js',
+  'scene.js',
+  'travel_mechanism.js',
+  'travel_detail.js',
+  'track.js',
+  'factory.js',
+  'detail.js',
+  'foup.js',
+  'process.js',
+  'vehicle.js',
+  'simulation.js',
+  'alarms.js',
+  'maintenance.js',
+  'comm.js',
+  'hmi.js',
+  'hmi_detail.js',
+  'ntb.js',
+  'ui.js',
+  'walk.js',
+  'tour.js',
+  'bench.js',
+  'handdemo.js',
+  'traveldemo.js',
+  'e84demo.js',
+  'event_log.js',
+  'main.js',
+  // BUNDLE-FILES-END
+  ];
+  var dev = location.protocol === 'file:' || /[?&]dev\b/.test(location.search), t = Date.now();
+  if (dev) files.forEach(function (f) { document.write('<script src="js/' + f + '?t=' + t + '"><\/script>'); });
+  else document.write('<script src="js/app.bundle.js?v=9ad8e8f4eb44"><\/script>');
+})();
+</script>
 </body>
 </html>

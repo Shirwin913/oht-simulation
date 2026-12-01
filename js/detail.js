@@ -182,7 +182,10 @@ function setLpDoor(p, open) {
     const bottom=H+(curved?.54:.67)*.52-.122,top=H+OHT_TRAVEL.railInside;
     const pos=[];const ring=d=>{const f=frameAt(sg,d);return [[outer-width,top],[outer,top],[outer,bottom],[outer-width,bottom]].map(([x,y])=>[f.x+sd*x*f.nx,y,f.z+sd*x*f.nz]);};
     const n=Math.max(1,Math.ceil((b-a)/.04));let prev=ring(a);
+    const cap=(r,flip)=>{const q=flip?[0,2,1,0,3,2]:[0,1,2,0,2,3];q.forEach(k=>pos.push(...r[k]));};   // 兩端封口：導軌是實心的鋼條，不是只有四片外皮的空管
+    cap(prev,false);
     for(let i=1;i<=n;i++){const next=ring(a+(b-a)*i/n);for(let k=0;k<4;k++){const j=(k+1)%4;pos.push(...prev[k],...next[j],...prev[j],...prev[k],...next[k],...next[j]);}prev=next;}
+    cap(prev,true);
     const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));geo.computeVertexNormals();guidePos.push(...geo.attributes.position.array);guideNorm.push(...geo.attributes.normal.array);geo.dispose();
   }
   nodes.forEach(n=>{if(n.out.length>1){const main=n.def;
