@@ -79,8 +79,8 @@ $('btnVehPm').onclick = () => { if (followed) vehPm(followed); updateUI(); };
 // 異常事件
 document.querySelectorAll('[data-alarm]').forEach(b => b.onclick = () => {
   const t = b.dataset.alarm;
-  const a = ({ vehicle: raiseVehicleFault, transfer: raiseTransferFault, machine: raiseMachineDown, track: raiseTrackBlock, ap: raiseApDown, host: raiseHostDown, curtain: raiseCurtain, hand: raiseHandFail, hodrop: raiseHoDrop, cantrec: raiseCantRecover, homid: raiseHoMid, foreign: () => raiseForeignObject(), tilt: raiseGripTilt, claw: raiseClawUnknown, near: raiseNearPort, norec: raiseNoRecover })[t]();
-  if (a) { openAlarmCard(a); focusAlarm(a); } else if (!['transfer', 'curtain', 'hand', 'claw', 'near', 'hodrop', 'homid', 'cantrec', 'foreign', 'tilt'].includes(t)) log('現在找不到可以發生這個異常的對象');
+  const a = ({ curtain: raiseCurtain, hand: raiseHandFail, hodrop: raiseHoDrop, cantrec: raiseCantRecover, homid: raiseHoMid, foreign: () => raiseForeignObject(), tilt: raiseGripTilt, claw: raiseClawUnknown, norec: raiseNoRecover })[t]();
+  if (a) { openAlarmCard(a); focusAlarm(a); } else if (!['transfer', 'curtain', 'hand', 'claw', 'hodrop', 'homid', 'cantrec', 'foreign', 'tilt'].includes(t)) log('現在找不到可以發生這個異常的對象');
   updateUI();
 });
 function setShowComm(on) { showComm = on; $('showComm').checked = on; }
@@ -116,7 +116,6 @@ $('alarmList').addEventListener('click', e => {
   if (btn.dataset.act === 'info') openAlarmCard(a);
   if (btn.dataset.act === 'view') focusAlarm(a);
   if (btn.dataset.act === 'clear') clearAlarm(a);
-  if (btn.dataset.act === 'notify') notifyEngineer(a);
   updateUI();
 });
 $('alarmBanner').onclick = () => { if (alarms.length) { openAlarmCard(alarms[0]); focusAlarm(alarms[0]); } };
@@ -197,7 +196,7 @@ const INFO_CARDS = {
     勾「顯示無線網路」可以看到每台車連到哪一台 AP（線的顏色＝AP），地上的圓圈是每台 AP 的範圍。</p>
     <h4>AP 連線數上限</h4><p>一台 AP 同時能連的天車有限（這裡預設 ${AP_CAP} 台，可以在「系統功能」調）。滿了，新來的車只能找旁邊的 AP；旁邊也滿了或收不到，就會斷線。
     平常車子分散不會滿；但前面有車故障擋路、後面塞了一長串時，那一區的 AP 就可能被塞滿，後面的車跟著斷線。顯示無線網路時，AP 名牌會寫「連線數／上限」，範圍圈快滿變黃、滿了變紅。</p>
-    <h4>AP 斷線時</h4><p>相鄰 AP 的範圍刻意重疊，所以一台 AP 斷了，大部分車會漫遊到隔壁；隔壁也收不到的角落，天車會「通訊中斷」（頭上出現紅色記號）：</p>
+    <h4>收不到 AP 時（通訊中斷）</h4><p>相鄰 AP 的範圍刻意重疊，所以一台 AP 滿了或收不到，大部分車會漫遊到隔壁；隔壁也收不到的地方，天車會「通訊中斷」（頭上出現紅色記號）：</p>
     <ul class="impact"><li>手上已經收到的指令照做（路線已經在車上）</li><li>收不到新指令，派車系統不會派給它</li>
     <li>做完了回報不出去，MCS 不知道 FOUP 已經放好，那個 FOUP 的下一站也會延遲；恢復通訊後才補回報</li><li>前後車防撞靠車頭感測器，跟無線網路無關，所以不會因為斷線撞車</li></ul>
     <p class="mut">AP 數量、位置、漫遊門檻都是示意，實際以各廠網路規劃為準。</p>`],
@@ -205,9 +204,9 @@ const INFO_CARDS = {
     <p><button class="primary" data-run="e84demo">▶ 播放 E84 交握動畫</button> <span class="mut">鏡頭會跟著一台天車，畫面下方顯示訊號燈和時序圖</span></p>
     <h4>為什麼要交握</h4><p>天車要把 FOUP 放到機台的 Load Port（或從上面拿走）之前，要先跟機台確認「現在可以」，不然機台正在動作時放下去會撞到。
     這套訊號的標準叫 SEMI E84，跟無線 AP 是分開的。</p>
-    <h4>兩端各一顆光通訊器（PIO）</h4><p>天車和 Load Port 各裝一顆 E84 光通訊器，用紅外光對射：機台端裝在機台頂部（靠軌道那一側的邊緣）、朝上；天車端裝在車頂靠機台那一側，收發窗朝下對著它。
+    <h4>兩端各一顆光通訊器（PIO）</h4><p>天車和 Load Port 各裝一顆 E84 光通訊器，用紅外光對射：機台端裝在機台頂部（靠軌道那一側的邊緣）、朝上；天車端裝在夾爪單元裡面，從外面看不到。
     天車停在 Port 正上方時兩顆剛好對準。每顆有 8 個送出（OUT）、8 個接收（IN），天車的 OUT 就是機台的 IN，反之亦然。
-    模擬裡 Load Port 端那顆平常亮綠燈（HO_AVBL ON），交握時兩顆一起閃青色、中間有一道光束，訊號每變一次就亮一下。
+    模擬裡 Load Port 端那顆平常亮綠燈（HO_AVBL ON），交握時閃青色，訊號每變一次就亮一下（紅外光肉眼看不到，所以不畫光束）。
     停不準、被擋到或鏡面髒了會收不到訊號，就是現場常見的交握逾時原因之一。</p>
     <h4>流程（簡化）</h4><ol><li>前提：機台送出 HO_AVBL（可以交握）＝ON，代表機台正常、Load Port 前面的光閘沒被擋到</li><li>天車：CS_0（選哪個 Port）＋ VALID（我要開始了）</li><li>機台：L_REQ（可以放）／U_REQ（可以取）</li>
     <li>天車：TR_REQ（請求搬運）</li><li>機台：READY（收到 TR_REQ、Load Port 準備好才亮）→ 天車：BUSY（開始下降、取放）</li><li>取放完、捲揚升上來：天車 BUSY 關、COMPT（完成）</li><li>機台 READY 關 → 天車 VALID、COMPT 關，交握結束</li></ol>
@@ -221,7 +220,7 @@ const INFO_CARDS = {
     「異常」分頁的「光閘遮斷（E84 中斷）」可以示範：光束會變紅閃，操作介面主畫面的 E84 訊號燈 HO_AVBL 會變紅。</p>
     <h4>在模擬裡看</h4><ul class="impact"><li>跟隨一台天車，到機台 Load Port 時狀態會顯示 E84 每一步；Port 的燈號青色快閃＝交握中；操作介面主畫面有 E84 訊號燈</li>
     <li>STB 儲格是被動的架子，不用交握，直接放</li>
-    <li>機台當機時機台不會回應，天車等 ${E84_TIMEOUT} 秒逾時就放棄：放貨改送 STB、取貨取消</li></ul>
+    <li>交握前 HO_AVBL 是 OFF（機台不回應），天車等 ${E84_TIMEOUT} 秒逾時就放棄：放貨改送 STB、取貨取消</li></ul>
     <p class="mut">實際的訊號時序、逾時時間（TA1～TA3 等）依 E84 規範和各廠設定為準。</p>`],
   mesh: ['📡 天車 Mesh 網狀網路', `
     <h4>跟固定 AP 有什麼不同</h4><p>固定 AP：每台天車直接連天花板上最近的 AP。<br>
@@ -232,7 +231,7 @@ const INFO_CARDS = {
     車越擠每一跳的延遲增加越快，總延遲超過 ${LAT_MAX} ms 就逾時。所以 Mesh 不會有「AP 被塞滿」的問題，但塞車時瓶頸會換到「靠近閘道器的轉送車」和「頻道擁擠」。三個上限都可以在「系統功能」調。</p>
     <h4>優點和缺點</h4><ul class="impact"><li>需要的固定設備少，閘道器或某台車斷了會自動改走別條路（自我修復）</li>
     <li>要靠天車夠密：車少、區域偏僻時可能連不上；跳數越多延遲越大</li><li>軌道上休息的空車也能幫忙轉送</li>
-    <li>可以試試：觸發「無線 AP 斷線」（Mesh 模式下是閘道器斷線），或減少天車數量，看看斷線的車變多</li></ul>
+    <li>可以試試：減少天車數量，看看斷線的車變多</li></ul>
     <p class="mut">範圍、閘道器數量都是示意，實際以各廠設備為準。</p>`],
   auto: ['🤝 天車自主接任務（競標）', `
     <h4>中央派車</h4><p>MCS／OCS 看全廠，把每筆任務直接指定給沿軌道最近的空車。</p>
@@ -255,7 +254,7 @@ const INFO_CARDS = {
     <h4>對派工和搬運的影響</h4><ul>
       <li>有 Q-time 的貨，派工時通常會被提高優先順序；越接近到期越急。</li>
       <li>搬運越少繞路越好：少回一次儲位，就少等一段時間（見「機台直送」說明）。</li>
-      <li>天車異常、軌道塞車、派車系統當機，都可能讓貨超過 Q-time。所以現場異常要盡快復歸。</li></ul>
+      <li>天車異常、軌道塞車，都可能讓貨超過 Q-time。所以現場異常要盡快復歸。</li></ul>
     <h4>這個模擬</h4><p>目前還沒有模擬 Q-time，只有一般、急件、特急三種優先級。</p>
     <ul class="impact"><li>超過 Q-time：可能要重工、工程判定或報廢，損失比單純延遲大很多</li></ul>`],
   dispatch: ['📋 派工與派車邏輯（這個模擬）', `

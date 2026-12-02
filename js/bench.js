@@ -9,8 +9,6 @@ const BENCH_SCENARIOS = {
   normal: { name: '正常運作', desc: '目前的設定（56 台車、加工時間 1500 秒）' },
   fewer: { name: '天車較少', desc: '只有 36 台車：車不夠用，派車方式的差別會比較明顯' },
   peak: { name: '任務尖峰', desc: '加工時間縮短成 600 秒：搬運需求大增' },
-  host: { name: '派車系統當機', desc: '每小時第 20 分鐘起，派車控制系統（OCS）當機 5 分鐘' },
-  apstorm: { name: 'AP／閘道器連續斷線', desc: '每 10 分鐘有 2 台 AP（Mesh 模式是閘道器）斷線 5 分鐘' },
   jam: { name: '天車故障擋路', desc: '每 20 分鐘有一台在主幹線上行駛的車故障（自動復歸失敗），擋路 10 分鐘，後面塞車' },
 };
 const BENCH_COMBOS = [['ap', 'central', '固定 AP＋中央派車'], ['ap', 'auto', '固定 AP＋自主接任務'], ['mesh', 'central', 'Mesh＋中央派車'], ['mesh', 'auto', 'Mesh＋自主接任務']];
@@ -26,24 +24,21 @@ function benchRun() {
   autoAlarm = P.alarms; autoAlarmT = 60;
   const END = BENCH_WARMUP + P.hours * 3600, dt = 0.04;
   let dispT = 0, measuring = false, c0 = 0, w0 = null, cyc0 = null;
-  const M = { lostSec: 0, faultSec: 0, hostSec: 0, alarms: {}, maxWait: 0, stuckSec: 0 };
+  const M = { lostSec: 0, faultSec: 0, alarms: {}, maxWait: 0, stuckSec: 0 };
   const alarmSeen = new Set();
   function step() {
     simTime += dt; stepPorts(dt); stepVehicles(dt); commTick(dt); hmiTick(dt); alarmTick(dt);
     dispT += dt; if (dispT >= 0.5) { dispT = 0; dispatch(); }
     // 情境事件
-    if (P.scen === 'host') { const m = simTime % 3600; if (m >= 1200 && m < 1200 + dt && !hostDown) { const a = raiseHostDown(null, {}); if (a) a.autoClearAt = simTime + 300; } }
     if (P.scen === 'jam' && simTime % 1200 < dt && simTime > 1) {
       const v = vehicles.filter(u => !u.fault && u.seg.kind === 'main' && u.v > 1).sort((a, b) => rndA() - 0.5)[0];
       if (v) { const a = raiseAlarm('vehicle', ALARM_INFO.vehicle[0], v, `天車 ${v.id}（${v.seg.name}）`, { autoFail: true }); v.fault = a; a.autoClearAt = simTime + 600; }
     }
-    if (P.scen === 'apstorm' && simTime % 600 < dt) for (let k = 0; k < 2; k++) { const a = raiseApDown(null, {}); if (a) a.autoClearAt = simTime + 300; }
     if (!measuring && simTime >= BENCH_WARMUP) {
       measuring = true; c0 = completed; M.full0 = apFullCount; w0 = waitByPri.map(x => [...x]); cyc0 = cycleByPri.map(x => [...x]); benchWaits = []; benchLost = 0;
     }
     if (measuring) {
       for (const v of vehicles) { if (v.noComm) M.lostSec += dt; if (v.fault) M.faultSec += dt; }
-      if (hostDown) M.hostSec += dt;
       for (const a of alarms) if (!alarmSeen.has(a)) { alarmSeen.add(a); M.alarms[a.type] = (M.alarms[a.type] || 0) + 1; }
     }
   }
@@ -59,7 +54,7 @@ function benchRun() {
       tph: (completed - c0) / hrs, wait: sum(waitByPri, w0) / Math.max(1, cnt(waitByPri, w0)), waitPri: pri,
       p95: ws.length ? ws[Math.floor(ws.length * 0.95)] : 0, maxWait: ws.length ? ws[ws.length - 1] : 0,
       cycle: sum(cycleByPri, cyc0) / Math.max(1, cnt(cycleByPri, cyc0)), backlog: jobs.filter(j => !j.vehicle).length,
-      lostEvents: benchLost, lostMin: M.lostSec / 60, faultMin: M.faultSec / 60, hostMin: M.hostSec / 60, alarms: M.alarms,
+      lostEvents: benchLost, lostMin: M.lostSec / 60, faultMin: M.faultSec / 60, alarms: M.alarms,
       vehicles: vehicles.length, fullLost: apFullCount - M.full0,
     } });
   }

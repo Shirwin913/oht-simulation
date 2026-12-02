@@ -4,7 +4,8 @@
 //   ・主畫面：上位命令（MCS／OCS 派下來的指令）、天車回傳狀態、位置資訊
 //   ・快速操作：走行／捲揚／側移／旋轉／夾爪 五個軸的伺服、原點、寸動，防墜、I/O 感測器、警報清除
 // 異常發生後天車會先「自動復歸」（自己重試），失敗才需要人工：
-//   按「警報清除」＝清掉異常碼，同時天車切成手動 →（依異常：伺服 ON、寸動、回原點…）→ 切自動。
+//   按「警報清除」＝清掉異常碼，同時天車切成手動 →（依異常：伺服 ON、寸動、檢查…）→ 選有／無貨賦歸 → 夾爪
+//   →（捲揚、側移回原點）→ 歸原點 → 原點成功後切上線（同時切回自動）。
 // 有「排除步驟」提示，按錯順序會在訊息列提醒（例如沒切手動不能清警報、捲揚不在原點不能走行）。
 // 畫面是依一般天車操作介面的功能做的通用教學版，不是任何廠商的實際軟體。
 
@@ -12,8 +13,8 @@
 const STEP_TXT = {
   confirm: '確認現場安全（前方軌道沒有人員、工具、掉落物）', release: '解除緊急停止', manual: '切手動（Auto → Manual）', clear: '按「警報清除」：清掉異常碼，天車同時切成手動',
   'servo:walk': '走行「伺服 On」', 'servo:hoist': '捲揚「伺服 On」', 'jog:walk': '走行「前進」寸動，讓讀碼器重新讀到條碼',
-  claw: '夾爪：無貨賦歸切到開極限、有貨賦歸確認在閉極限', hoavbl: '確認光閘區域淨空、機台端復歸，E84 的 HO_AVBL 恢復 ON', 'home:hoist': '捲揚「原點」：吊帶收回', 'home:shift': '側移「原點」：滑台收回', auto: '切自動（Manual → Auto），天車恢復運行',
-  cargo: '選賦歸方式：無貨賦歸（清貨）或有貨賦歸（不清貨）', homeall: '在「歸原點」旁邊選有／無 FOUP（要跟夾爪上一樣），再按「歸原點」，等原點成功',
+  claw: '夾爪：無貨賦歸切到開極限（放到機台上要先捲揚下降到放貨位置）、有貨賦歸確認在閉極限', 'home:hoist': '捲揚「原點」：吊帶收回', 'home:shift': '側移「原點」：滑台收回', auto: '切自動（Manual → Auto），天車恢復運行',
+  cargo: '（可選）選賦歸方式：選了會提示那個流程的動作，不選也可以直接操作', homeall: '在「歸原點」旁邊選有／無 FOUP（要跟夾爪上一樣），再按「歸原點」，等原點成功',
   online: '切上線：天車恢復自動、重新接任務',
   homefail: '歸原點失敗：天車無法復歸（要清貨、推車）', foreign: '到 Port 旁檢查 FOUP 上方：拿掉異物（手機、筆等），確認 FOUP 擺正', reboot: '天車斷電重啟，等控制器重新開機、連線',
   'chk:wheel': '檢查走行輪：磨損、異物卡住、軌道面油污或掉落物', 'chk:cover': '確認外殼／維修蓋蓋好、鎖扣扣好（開蓋檢知燈熄滅）', 'chk:bumper': '檢查碰撞感測器（保險桿）：讓它復位，確認前方沒有東西、車和貨沒有受損', push: '推車：人員把天車推到維修區（天車下線、送修）', hand: '手動切換到需要的手（轉彎＝下手、直行＝上手）',
@@ -51,7 +52,7 @@ function cargoMust(v, a) {
 const ESTOP_INFO = { code: 'E-104', title: '緊急停止（人員按下 E-STOP）',
   what: '有人在操作介面或現場按下了緊急停止，天車所有動作立刻停止。',
   impact: '跟天車故障停車一樣：停在軌道上，後面的車排隊。如果正在取放貨，吊帶和 FOUP 會停在半空中。',
-  steps: ['確認按下急停的原因已經排除、現場安全', '解除緊急停止', '警報清除（天車同時切成手動）', '確認各軸狀態正常後切自動'] };
+  steps: ['確認按下急停的原因已經排除、現場安全', '解除緊急停止', '警報清除（天車同時切成手動）', '歸原點，原點成功後切上線（同時切回自動）'] };
 const AXIS_OF_CODE = { 'E-204': 'hoist', 'E-101': 'walk', 'E-102': 'walk', 'E-103': 'walk', 'E-104': 'walk', 'E-201': 'claw', 'E-202': 'hoist', 'E-203': 'hoist', 'E-205': 'claw', 'E-206': 'hoist', 'E-106': 'walk', 'E-107': 'walk', 'E-108': 'walk' };
 const ON_HOME = (v) => v.hoist < 0.005 && Math.abs(v.shift) < 0.002;
 
@@ -113,9 +114,10 @@ function stepDone(v, a, s) {
     case 'servo:walk': return v.servo.walk;
     case 'servo:hoist': return v.servo.hoist;
     case 'jog:walk': return !!a.jogged;
-    // 賦歸方式：有貨賦歸＝貨留在夾爪上（夾爪要在閉極限）；無貨賦歸＝車上沒貨（清貨或本來就空車），夾爪開極限
-    case 'claw': return recMode(v, a) === 'cargo' ? !!v.carry && v.claw > 0.99 : !v.carry && v.claw < 0.01;
-    case 'cargo': return !!a.mode && !(a.mode === 'cargo' && cargoMust(v, a)) || (!v.carry && !canLift(v, a));
+    // 夾爪看「實際」有沒有貨：有貨＝閉極限夾牢（一定要清貨的情況除外）；沒貨＝開極限。賦歸方式選不選都可以
+    case 'claw': if (v.carry && a.portDrop) return false;
+      return v.carry ? v.claw > 0.99 && !cargoMust(v, a) : v.claw < 0.01;
+    case 'cargo': return true;                                            // 選賦歸方式是可選的提示，不擋流程
     case 'homefail': return !!a.homeFailed;
     case 'foreign': return !!a.foreignChecked;
     case 'reboot': return !!a.rebooted && !(v.rebootUntil > simTime);
@@ -126,7 +128,6 @@ function stepDone(v, a, s) {
     case 'online': return false;
     case 'home:hoist': return v.hoist < 0.005;
     case 'home:shift': return Math.abs(v.shift) < 0.002;
-    case 'hoavbl': return hoAvbl(a.port || transferPort(v));
     case 'auto': return false;
   }
   return true;
@@ -168,30 +169,63 @@ function hmiCargo(v, a, where) {
   }
   if (where === 'none') { if (v.carry) return hmiMsg('夾爪上有貨，要無貨賦歸得先清貨（放到機台上或推車）'); a.mode = 'nocargo'; v.manTouched = true; return hmiMsg('無貨賦歸：不夾貨。接著夾爪開極限 → 捲揚、側移回原點 → 歸原點 → 切上線（天車會重新取貨）'); }
   const f = v.carry; if (!f) return hmiMsg('夾爪上沒有貨');
+  if (where !== 'port') a.portDrop = null;
   if (where === 'cart') a.toCart = true;
   if (where === 'keep') { const why = cargoMust(v, a); if (why) return hmiMsg(`這個情況一定要清貨：${why}`); a.keepCargo = true; a.mode = 'cargo';
     if (v.claw < 0.99) { v.manTouched = true; return hmiMsg('有貨賦歸：夾爪現在不在閉極限，先把夾爪切到「閉極限」，確認 FOUP 夾牢，再捲揚回原點'); } return hmiMsg('有貨賦歸：貨留在夾爪上（閉極限），捲揚回原點時把貨拉上天車；切上線後天車重新執行這次取放'); }
   const job = v.job, port = TRANSFERRING.includes(v.state) ? transferPort(v) : null;   // 走行中清貨：不在 Port 上方
   if (where === 'port' && (!port || !TRANSFERRING.includes(v.state))) return hmiMsg('天車不在 Port 上方，貨只能放到推車');
   if (where === 'port' && port.foup) return hmiMsg('這個 Port 上已經有貨，不能放');
+  if (where === 'port') {                                                // 放到機台上：不是直接放好，要人員自己操作 捲揚下降 → 夾爪開 → 捲揚上升
+    a.portDrop = port; a.mode = 'nocargo'; v.manTouched = true;
+    log(`🧑‍🔧 ${v.id} 清貨：選擇把 ${f.id} 放到 ${port.name}（人員操作捲揚下降、開爪）`);
+    return hmiMsg(`清貨放到 ${port.name}：${dropHint(v, port)}`);
+  }
   v.carry = null; f.carrier = null; f.job = null; v.manTouched = true;
   if (job) { if (job.to.reserved && job.to !== port) job.to.reserved = false; const i = jobs.indexOf(job); if (i >= 0) jobs.splice(i, 1); }
-  if (where === 'port') {
-    placeFoupAt(f, port); port.foup = f; port.reserved = false; f.port = port;
-    if (v.op === 'pick') f.state = 'ready';                                // 放回原本要取貨的 Port：等重新派車
-    else if (port.owner.type === 'stb') { f.state = 'buffered'; f.timer = STB_DWELL * (0.3 + rndD() * 0.7); }
-    else if (port.owner.type === 'ntb') f.state = 'ntbOut';
-    else { machineCycleStart(port, f, procTime * (0.7 + rndD() * 0.6)); completed++; }
-    log(`🧑‍🔧 ${v.id} 清貨：人員把 ${f.id} 放到 ${port.name}`);
-  } else {
-    setFoupMatrix(f, new THREE.Matrix4().makeScale(0, 0, 0)); f.state = 'cart'; f.port = null;
-    cartFoups.push({ f, back: simTime + 300 });
-    log(`🛒 ${v.id} 清貨：人員把 ${f.id} 放到推車（交製造部確認或從 NTB 投回天車系統）`);
-  }
+  setFoupMatrix(f, new THREE.Matrix4().makeScale(0, 0, 0)); f.state = 'cart'; f.port = null;
+  cartFoups.push({ f, back: simTime + 300 });
+  log(`🛒 ${v.id} 清貨：人員把 ${f.id} 放到推車（交製造部確認或從 NTB 投回天車系統）`);
   v.job = null; v.op = null; v.state = 'idle'; v.route = []; v.target = null;
   if (port) port.e84 = null;
   a.mode = 'nocargo';
   hmiMsg('清貨完成（無貨賦歸）。接著夾爪開極限 → 捲揚、側移回原點 → 歸原點 → 切上線');
+}
+// 清貨放到機台上：捲揚要降到放貨位置（FOUP 坐到 Load Port 上）、側移在 Port 的位置，才能開爪
+const dropDepthOk = (v, p) => Math.abs(v.hoist - hoistDepth(p)) < 0.02;
+const dropShiftOk = (v, p) => Math.abs(v.shift - (p.lat || 0)) < 0.01;
+const dropReady = (v, p) => dropDepthOk(v, p) && dropShiftOk(v, p);
+function dropHint(v, p) {
+  if (!v.carry) return '貨已經放到 Port 上。接著捲揚回原點 → 側移回原點 → 歸原點 → 切上線';
+  if (!dropShiftOk(v, p)) return v.hoist > 0.05 ? '側移不在 Port 的位置：先把捲揚升回原點，再把側移移到 Port 上方' : '先把側移移到 Port 上方';
+  if (v.guard < 0.99) return '先把防墜「收合」，捲揚才能下降';
+  if (!dropDepthOk(v, p)) return '操作捲揚「下降」，把 FOUP 放到 Load Port 上（降到放貨位置會自動停）';
+  return '已到放貨位置：夾爪切到「開極限」，FOUP 就放在 Port 上了';
+}
+// 排除步驟裡的操作按鈕：照順序只給「現在該按的那一個」（都是一般手動操作，跟快速操作的按鈕一樣受互鎖）
+function dropBtns(v, p) {
+  if (!dropShiftOk(v, p)) return v.hoist > 0.05 ? '<button data-a="home:hoist">捲揚回原點</button>' : '<button data-a="drop:shift">側移到 Port 上方</button>';
+  if (v.guard < 0.99) return '<button data-a="guard:in">防墜收合</button>';
+  if (!dropDepthOk(v, p)) return '<button data-a="drop:lower">捲揚下降到放貨位置</button> <span class="mut">（也可以在快速操作按住捲揚「下降」）</span>';
+  return '<button data-a="claw:open">夾爪開極限</button>';
+}
+// 夾爪開到開極限：FOUP 留在 Port 上（跟自動放貨一樣），這筆搬運結束
+function finishPortDrop(v, a) {
+  const f = v.carry, port = a.portDrop, job = v.job; a.portDrop = null;
+  f.carrier = null; f.job = null; v.carry = null; v.claw = 0;
+  if (job) { if (job.to.reserved && job.to !== port) job.to.reserved = false; const i = jobs.indexOf(job); if (i >= 0) jobs.splice(i, 1); }
+  placeFoupAt(f, port); port.foup = f; port.reserved = false; f.port = port;
+  if (v.op === 'pick') f.state = 'ready';                                  // 放回原本要取貨的 Port：等重新派車
+  else if (port.owner.type === 'stb') { f.state = 'buffered'; f.timer = STB_DWELL * (0.3 + rndD() * 0.7); }
+  else if (port.owner.type === 'ntb') f.state = 'ntbOut';
+  else {
+    machineCycleStart(port, f, procTime * (0.7 + rndD() * 0.6)); completed++;
+    // 手動放貨會清掉任務與 E84；另保留放貨車，直到夾爪收回才允許台面前移。
+    if (f.state === 'docking') { port.manualReleaseVehicle = v; port.processStage = '等待天車夾爪收回'; }
+  }
+  log(`🧑‍🔧 ${v.id} 清貨：人員操作捲揚把 ${f.id} 放到 ${port.name}，夾爪開極限`);
+  v.job = null; v.op = null; v.state = 'idle'; v.route = []; v.target = null; port.e84 = null;
+  hmiMsg('FOUP 已放到 Port 上（無貨賦歸）。接著捲揚回原點 → 側移回原點 → 歸原點 → 切上線');
 }
 function cartTick() {
   for (let i = cartFoups.length - 1; i >= 0; i--) {
@@ -206,6 +240,36 @@ function cartTick() {
 }
 // ---------- 按住寸動：每一幀檢查互鎖，條件不成立就停 ----------
 const HOLD_SPD = { walk: 0.3, hoist: 0.45, shift: 0.3 };
+// ---------- 手動捲揚的碰撞邊界 ----------
+// 沒有物理碰撞，用「捲揚最多能降到哪」模擬：看夾爪正下方是什麼，碰到就停（不會穿模）
+//   有貨：下面是空 Port → FOUP 坐到 Port 上（放貨位置）；Port 上已經有 FOUP → 疊到那顆 FOUP 頂上；都沒有 → FOUP 碰到地板
+//   空夾爪：下面有 FOUP → 夾爪碰到 flange（夾取位置）；空 Port → 碰到 Port 台面；都沒有 → 碰到地板
+// 自動取放本來就是算好高度（hoistDepth），不經過這裡
+const FOUP_TOP = 0.686, GRIP_CLEAR = 0.01;                                 // FOUP 最高點（flange 頂）；空夾爪碰到台面／地板前留的間隙
+function portUnder(v) {                                                   // 夾爪正下方的 Port（含 STB、NTB）：水平距離 15 cm 內
+  const g = v.group.position, th = v.group.rotation.y, gx = g.x + Math.sin(th) * v.shift, gz = g.z + Math.cos(th) * v.shift;
+  let best = null, bd = 0.15;
+  for (const p of ports) { const d = Math.hypot(p.x - gx, p.z - gz); if (d < bd) { bd = d; best = p; } }
+  return best;
+}
+function hoistLimit(v) {
+  const gripY = h => v.group.position.y + GRIP_REST - h;                  // 捲揚放出 h 時，夾爪底面的高度
+  const toHoist = y => v.group.position.y + GRIP_REST - y;                // 夾爪底面要停在 y，捲揚放多少
+  const p = portUnder(v), below = p && p.foup && !p.foup.carrier && (p.dock || 0) <= 0.001 ? p.foup : null;   // 機台已經把 FOUP 拉進去（dock）就不在正下方
+  let y, why;
+  if (v.carry) {
+    if (below) { y = p.top + FOUP_TOP + FOUP_OFF; why = `下面的 ${p.name} 已經有 FOUP（${below.id}），再降會撞上去`; }
+    else if (p) { y = p.top + FOUP_OFF; why = `已到放貨位置（FOUP 坐到 ${p.name} 上了）`; }
+    else { y = FOUP_OFF; why = 'FOUP 已經碰到地板'; }
+  } else {
+    if (below) { y = p.top + FOUP_OFF; why = `已到夾取位置（夾爪碰到 ${below.id} 的 flange）`; }
+    else if (p) { y = p.top + GRIP_CLEAR; why = `夾爪已經碰到 ${p.name} 台面`; }
+    else { y = GRIP_CLEAR; why = '夾爪已經碰到地板'; }
+  }
+  const low = Math.min(H - 1.2, toHoist(y));
+  return { low, why: low < H - 1.2 ? why : '捲揚已經到下極限', y: gripY(low) };
+}
+const hoistLow = v => hoistLimit(v).low;
 const HOLD_NAME = { walk: ['後退', '前進'], hoist: ['上升', '下降'], shift: ['右移', '左移'], rot: ['右旋', '左旋'] };
 function holdBlock(v, ax, dir) {                                         // 回傳擋下來的原因；可以動就回傳 null
   if (ax === 'walk') {
@@ -216,7 +280,7 @@ function holdBlock(v, ax, dir) {                                         // 回�
     if (Math.abs(v.shift) > 0.002 && Math.abs(v.shift) < STB_OFFSET - 0.01) return '側移在半途，捲揚不能動';
     if (v.guard < 0.99 && dir > 0) return '防墜還伸著，捲揚下降會撞到。請先「收合」防墜';
     if (dir < 0 && v.hoist <= 0) return '捲揚已經在上極限（原點）';
-    if (dir > 0 && v.hoist >= H - 1.2) return '捲揚已經到下極限';
+    if (dir > 0) { const lim = hoistLimit(v); if (v.hoist >= lim.low - 1e-4) return `捲揚停止：${lim.why}`; }
   }
   if (ax === 'shift') {
     if (v.hoist > 0.05) return '捲揚不在原點，側移不能動';
@@ -259,7 +323,7 @@ function holdStep(v, h, dt) {
     if (mv <= 0) { if (manualForwardRoom(v) <= 0) { hmiMsg("分岔互鎖：確認前後手一致、換手完成及軌道可通行"); return false; } if (pushParked(v, lead)) return true; hmiMsg('前方有車，寸動停止'); return false; }
     advance(v, mv); v.odo += mv;
     const a = vAlarm(v); if (a && a.codeCleared) { a.jogDist = (a.jogDist || 0) + mv; if (a.jogDist >= 0.3) a.jogged = true; }
-  } else if (h.ax === 'hoist') { v.hoist = Math.max(0, Math.min(H - 1.2, v.hoist + h.dir * step)); v.hv = 0; }
+  } else if (h.ax === 'hoist') { v.hoist = Math.max(0, Math.min(hoistLow(v), v.hoist + h.dir * step)); v.hv = 0; }
   else if (h.ax === 'shift') v.shift = Math.max(-STB_OFFSET, Math.min(STB_OFFSET, v.shift + h.dir * step));
   return true;
 }
@@ -285,6 +349,9 @@ function hmiTick(dt) {
     if (m.shift !== undefined) { v.shift = mv(v.shift, m.shift, 0.3); if (v.shift === m.shift) delete m.shift; }
     if (m.guard !== undefined) { v.guard = mv(v.guard, m.guard, 1 / GUARD_TIME); if (v.guard === m.guard) delete m.guard; }
     if (m.claw !== undefined) { v.claw = mv(v.claw, m.claw, 1 / CLAW_TIME); if (v.claw === m.claw) delete m.claw; }
+    if (v.carry && v.claw < 0.01) { const a = vAlarm(v); if (a && a.portDrop) finishPortDrop(v, a); }   // 清貨放到機台上：開到開極限，貨留在 Port 上
+    if (!v.carry && v.claw > 0.99) { const a = vAlarm(v); if (a && a.pendingLift) { a.pendingLift = false; if (canLift(v, a)) hmiCargo(v, a, 'lift'); } }   // 閉到閉極限：夾住 FOUP
+    if (v.claw < 0.99 && m.claw === 0) { const a = vAlarm(v); if (a) a.pendingLift = false; }   // 中途改按開爪：取消夾取
     if (m.hold && !holdStep(v, m.hold, dt)) m.hold = null;
     if (m.jog < 0) {
       const why = holdBlock(v, 'walk', -1);
@@ -433,7 +500,7 @@ function hmiAct(act) {
       if (ax === 'hoist') {
         if (Math.abs(v.shift) > 0.002 && Math.abs(v.shift) < STB_OFFSET - 0.01) return hmiMsg('側移在半途，捲揚不能動');
         if (v.guard < 0.99 && dir > 0) return hmiMsg('防墜還伸著，捲揚下降會撞到。請先「收合」防墜');
-        v.man.hoist = Math.max(0, Math.min(H - 1.2, (v.man.hoist ?? v.hoist) + dir * 0.2)); return;
+        v.man.hoist = Math.max(0, Math.min(hoistLow(v), (v.man.hoist ?? v.hoist) + dir * 0.2)); return;
       }
       if (ax === 'shift') {
         if (v.hoist > 0.05) return hmiMsg('捲揚不在原點，側移不能動');
@@ -446,7 +513,23 @@ function hmiAct(act) {
       if (!needManual(v, 'claw')) return;
       const open = axis === 'open';
       if (!open && a && a.clawUnknown && v.carry) return hmiMsg('夾爪狀態不明，不能確定 FOUP 有沒有夾牢。請先清貨（把 FOUP 放到推車或機台上）');
-      if (open && v.carry && v.state !== 'release') return hmiMsg('⚠ 夾爪上有 FOUP 而且不在放貨位置，禁止開爪（FOUP 會掉下去）');
+      if (!open && !v.carry) {                                            // 空夾爪降在 FOUP 的 flange 上：閉爪＝把貨夾起來（有貨賦歸）
+        const p = portUnder(v);
+        if (p && p.foup && !p.foup.carrier && Math.abs(v.hoist - hoistDepth(p)) < 0.12) {
+          if (!a) return hmiMsg('沒有異常時不能手動夾取 FOUP');
+          if (a.foreignObj && a.foreignObj.foreign) return hmiMsg(`FOUP 上有${a.foreignObj.foreign.name}，夾爪夾不到。請先拿掉異物`);
+          if (!canLift(v, a)) return hmiMsg('這顆 FOUP 不是這筆搬運要取的貨，禁止夾取');
+          a.pendingLift = true;
+        }
+      }
+      if (open && v.carry) {                                              // 有貨開爪：只有「清貨放到機台上」、而且捲揚降到放貨位置才行
+        if (a && !a.portDrop) {                                           // 沒按「清貨放到機台上」也可以：自己把 FOUP 降到這筆搬運的 Port 上，就能開爪放貨
+          const q = transferPort(v);
+          if (q && TRANSFERRING.includes(v.state) && !q.foup && portUnder(v) === q && dropReady(v, q)) { a.portDrop = q; a.mode = 'nocargo'; }
+        }
+        if (!a || !a.portDrop) return hmiMsg('⚠ 夾爪上有 FOUP，而且沒有坐在這筆搬運的 Port 上，禁止開爪（FOUP 會掉下去）');
+        if (!dropReady(v, a.portDrop)) return hmiMsg(`⚠ 還不在放貨位置，禁止開爪（FOUP 會掉下去）。${dropHint(v, a.portDrop)}`);
+      }
       v.manTouched = true; v.man.claw = open ? 0 : 1; return hmiMsg(`夾爪${open ? '開' : '閉'}`);
     }
     case 'guard': {
@@ -461,6 +544,13 @@ function hmiAct(act) {
       setOffline(v, false); hmiMsg('已切上線：天車恢復自動、重新接任務 ✔'); return;
     }
     case 'cargo': return hmiCargo(v, a, axis);
+    case 'drop': {                                                       // 清貨放到機台上：人員操作 側移對準 Port／捲揚下降到放貨位置
+      const p = a && a.portDrop; if (!p || !v.carry) return hmiMsg('目前沒有要放到 Port 上的貨');
+      if (axis === 'shift') { if (!needManual(v, 'shift')) return; if (v.hoist > 0.05) return hmiMsg('捲揚不在原點，側移不能動'); v.manTouched = true; v.man.shift = p.lat || 0; return hmiMsg('側移移到 Port 上方中…'); }
+      if (!needManual(v, 'hoist')) return;
+      const why = holdBlock(v, 'hoist', 1); if (why) return hmiMsg(why);
+      v.manTouched = true; v.man.hoist = hoistDepth(p); return hmiMsg('捲揚下降中：把 FOUP 放到 Port 上…');
+    }
     case 'reboot': {                                                    // 天車斷電重啟：約 15 秒後控制器重新開機、連線
       if (!a || a.info.code !== 'E-109') return hmiMsg('目前不需要重啟');
       if (v.rebootUntil > simTime) return hmiMsg('重啟中，等控制器開機…');
@@ -737,24 +827,39 @@ function e84Panel(v) {
   return `<h5>E84 訊號（${p.name}）</h5><div class="e84g"><b>天車→機台</b>${['VALID', 'CS_0', 'TR_REQ', 'BUSY', 'COMPT'].map(n => lamp(n, S[n])).join('')}</div>
     <div class="e84g"><b>機台→天車</b>${lamp('PWR', true)}${lamp('HO_AVBL', S.HO_AVBL, !S.HO_AVBL)}${lamp('READY', S.READY)}${lamp('L_REQ', S.L_REQ)}${lamp('U_REQ', S.U_REQ)}${lamp('ES', S.ES, !S.ES)}</div>`;   // ES：訊號 ON＝沒有急停，燈平常就亮；急停時熄滅
 }
+// 選賦歸方式（可選）：按了只是讓旁邊提示那個流程的動作；不按也可以直接操作各軸（夾爪閉極限＝夾起來、降到 Port 上開爪＝放貨）
+function cargoTip(v, a, must) {
+  if (stepDone(v, a, 'homeall') || v.homing) return '';
+  const rec = recRecord(v);
+  const btns = v.carry
+    ? `<div class="cg"><b>無貨賦歸：</b>${TRANSFERRING.includes(v.state) ? `<button data-a="cargo:port" class="${a.portDrop ? 'sel' : ''}">清貨放到機台上</button>` : ''}<button data-a="cargo:cart">清貨放到推車</button></div>${must ? '' : `<div class="cg"><b>有貨賦歸：</b><button data-a="cargo:keep" class="${a.mode === 'cargo' ? 'sel' : ''}">不清貨，貨留在車上</button></div>`}`
+    : canLift(v, a) ? `<div class="cg"><b>有貨賦歸：</b><button data-a="cargo:lift">夾起來帶走</button></div><div class="cg"><b>無貨賦歸：</b><button data-a="cargo:none" class="${a.mode === 'nocargo' ? 'sel' : ''}">不夾貨</button></div>` : '';
+  const flow = a.portDrop && v.carry ? `目前選擇：清貨放到 ${a.portDrop.name} → ${dropHint(v, a.portDrop)}`
+    : a.mode === 'cargo' ? '目前選擇：有貨賦歸 → 夾爪確認閉極限 → 捲揚回原點把貨拉上天車 → 側移回原點 → 歸原點（選有 FOUP）→ 切上線'
+    : a.mode === 'nocargo' ? '目前選擇：無貨賦歸 → 夾爪開極限 → 捲揚、側移回原點 → 歸原點（選無 FOUP）→ 切上線'
+    : '可以先選一種，旁邊會提示這個流程的動作；不選也可以直接操作（夾爪閉極限＝把貨夾起來，FOUP 降到 Port 上再開爪＝放貨）';
+  if (!btns && !rec && !a.mode) return '';
+  return `<li class="opt">💡 選賦歸方式（可選）${rec ? `<div class="mut rr">📋 ${rec}</div>` : ''}${btns}<div class="mut rr">${flow}</div>${must ? `<div class="must">⚠ 一定要清貨（無貨賦歸）：${must}</div>` : ''}</li>`;
+}
 function recoveryBox(v, a) {
-  if (!a) return `<div class="hbox rec"><h5>異常排除步驟</h5><p class="mut">這台車目前沒有異常。<br>想練習的話：按 EMERGENCY STOP，或在面板觸發「天車故障停車」「取放貨異常」，再回來這裡排除。</p></div>`;
+  if (!a) return `<div class="hbox rec"><h5>異常排除步驟</h5><p class="mut">這台車目前沒有異常。<br>想練習的話：按 EMERGENCY STOP，或在異常分頁勾「隨機自動發生」、觸發其他異常，再回來這裡排除。</p></div>`;
   if (a.autoRec) return `<div class="hbox rec"><h5>${a.info.code} 自動復歸中…</h5><div class="mut">${a.info.title}</div><p>天車正在自己重試（約 ${Math.ceil(a.autoRec.t)} 秒）。<br>成功的話會自己繼續跑；失敗才需要人工復歸。</p></div>`;
   const steps = recList(a), must = cargoMust(v, a);
   let next = true;
   return `<div class="hbox rec"><h5>人工復歸步驟：${a.info.code}</h5><div class="mut">${a.info.title}${a.noAutoRec ? '（這類異常不會自動復歸）' : a.autoRecFailed ? '（自動復歸失敗）' : ''}</div>${a.type === 'vehicle' && v.carry ? `<div class="mut">🟧 車上有貨（${v.carry.id}）：有貨賦歸，貨留在車上，切上線後繼續送</div>` : ''}<ol>${steps.map(s => {
+    if (s === 'cargo') return cargoTip(v, a, must);                      // 可選：不算在步驟裡，也不擋
     const ok = stepDone(v, a, s), cur = !ok && next; if (cur) next = false;
     const extra = s === 'confirm' && !ok ? ` <button data-a="confirm">確認</button>`
-      : s === 'cargo' && !ok ? `${recRecord(v) ? `<div class="mut rr">📋 ${recRecord(v)}</div>` : ''}${v.carry
-          ? `<div class="cg"><b>無貨賦歸：</b>${TRANSFERRING.includes(v.state) ? '<button data-a="cargo:port">清貨放到機台上</button>' : ''}<button data-a="cargo:cart">清貨放到推車</button></div>${must ? '' : `<div class="cg"><b>有貨賦歸：</b><button data-a="cargo:keep">不清貨，貨留在車上</button></div>`}`
-          : `<div class="cg"><b>有貨賦歸：</b><button data-a="cargo:lift">夾起來帶走</button></div><div class="cg"><b>無貨賦歸：</b><button data-a="cargo:none">不夾貨</button></div>`}${must ? `<div class="must">⚠ 一定要清貨（無貨賦歸）：${must}</div>` : ''}`
       : s === 'reboot' && !ok ? (v.rebootUntil > simTime ? ` <span class="mut">重啟中…約 ${Math.ceil(v.rebootUntil - simTime)} 秒</span>` : ` <button data-a="reboot">斷電重啟</button>`)
       : s.startsWith('chk:') && !ok ? ` <button data-a="${s}">確認完成</button>`
-      : s === 'claw' && !ok ? ` <button data-a="claw:${recMode(v, a) === 'cargo' ? 'close' : 'open'}">${recMode(v, a) === 'cargo' ? '閉極限' : '開極限'}</button>`
+      : s === 'claw' && !ok && a.portDrop && v.carry ? `<div class="mut rr">📦 ${dropHint(v, a.portDrop)}</div><div class="cg">${dropBtns(v, a.portDrop)}</div>`
+      : s === 'claw' && !ok ? (v.carry && must ? '' : ` <button data-a="claw:${v.carry ? 'close' : 'open'}">${v.carry ? '閉極限' : '開極限'}</button>`)
       : s === 'foreign' && !ok ? ` <button data-a="foreign">${a.foreignObj ? `拿掉${a.foreignObj.foreign ? a.foreignObj.foreign.name : '異物'}` : '確認沒有異物、FOUP 擺正'}</button>`
       : s === 'push' && cur ? ` <button data-a="push">開始推車</button>`
       : s === 'hand' && !ok ? ` <button data-a="hand:need">切${handName(v.handNeed || 'up')}</button>` : '';
-    const txt = s === 'claw' ? (recMode(v, a) === 'cargo' ? '有貨賦歸：確認夾爪在「閉極限」（FOUP 夾牢）' : '無貨賦歸：夾爪切到「開極限」') : STEP_TXT[s];
+    const txt = s === 'claw' ? (a.portDrop && v.carry ? `清貨放到 ${a.portDrop.name}：人員操作捲揚下降，把 FOUP 放到 Port 上 → 夾爪切到「開極限」`
+      : v.carry && must ? '一定要清貨：先把貨清到機台上或推車（上面的「選賦歸方式」），夾爪再切到「開極限」'
+      : v.carry ? '夾爪上有貨：確認夾爪在「閉極限」（FOUP 夾牢）' : '夾爪上沒貨：夾爪切到「開極限」') : STEP_TXT[s];
     return `<li class="${ok ? 'ok' : cur ? 'cur' : ''}">${ok ? '✔' : cur ? '➜' : '・'} ${txt}${extra}</li>`;
   }).join('')}</ol></div>`;
 }

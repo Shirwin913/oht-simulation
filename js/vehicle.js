@@ -13,7 +13,6 @@ const VISOR_OUT = 0.12;  // 頂部防撞板往前後凸出多少
 const VISOR_H = 0.055;   // 頂部防撞板厚度（薄板）
 const VISOR_TOP = -0.16; // 頂部防撞板頂面（車子最頂部）
 const BODY_TOP = -0.24, BODY_BOT = -1.66;
-const VPIO = { y: BODY_TOP - 0.1, z: -0.58 };   // 天車端 E84 PIO 收發窗（車頂、靠機台那一側，在車身外側一點點）
 const BOX_H = 0.33, BOX_Y = -0.535;   // 捲揚盒高度與中心（盒底 -0.70，吊帶從盒底出來）
 const BELT_XY = 0.22;   // 吊帶離中心的距離（前後、左右）
 // 三條吊帶（[前後, 左右]）：一側兩條（前後各一）、另一側一條（置中），三點吊掛比較穩、不會晃
@@ -101,7 +100,20 @@ const VG = (() => {
   clawB.add(new THREE.BoxGeometry(0.24, 0.01, 0.032), 0x8d969e, null, 0, 0.021, -0.020);       // 爪部：往內伸到 flange 下面
   clawB.add(new THREE.BoxGeometry(0.08, 0.006, 0.03), 0x59616a, null, 0, 0.0705, 0.004);       // 上端滑塊（貼著凹槽頂，接導軌）
   const clawGeo = clawB.geometry();
+  // 車尾反光片：白色稜鏡反光材質（蜂巢紋），兩片小擋板從頂部防撞板底下垂下來
+  const rc = document.createElement('canvas'); rc.width = 128; rc.height = 128;
+  const rx = rc.getContext('2d');
+  rx.fillStyle = '#eceee9'; rx.fillRect(0, 0, 128, 128);
+  for (let r = 0; r < 12; r++) for (let c = 0; c < 12; c++) {                     // 稜鏡反光片的蜂巢紋
+    const x = 5 + c * 11 + (r % 2) * 5.5, y = 5 + r * 11;
+    rx.strokeStyle = 'rgba(150,156,160,.55)'; rx.lineWidth = 1;
+    rx.beginPath(); for (let i = 0; i <= 6; i++) { const a = Math.PI / 3 * i + Math.PI / 6; rx.lineTo(x + 5 * Math.cos(a), y + 5 * Math.sin(a)); } rx.stroke();
+  }
+  const reflTex = new THREE.CanvasTexture(rc); reflTex.wrapS = reflTex.wrapT = THREE.RepeatWrapping;
+  const reflMat = new THREE.MeshStandardMaterial({ map: reflTex, roughness: 0.3, metalness: 0.05, emissive: 0x3a3a38, polygonOffset: true, polygonOffsetFactor: -2 });
+  const flapGeo = new THREE.BoxGeometry(0.006, 0.17, 0.1);
   return {
+    reflMat, flapGeo,
     patMat, patGeo, trimGeo, trimMat: mat(0x26282d, { roughness: 0.7 }),
     clawGeo, clawMat: vcMat({ metalness: 0.5, roughness: 0.4 }),
     endPanel, capGeo, visorGeo, visorLedGeo, visorMat: mat(0xdfe3e6, { roughness: 0.45, metalness: 0.15 }), guardGeo,
@@ -114,7 +126,7 @@ const VG = (() => {
   };
 })();
 // ---------- 天車外形：使用者和同事做的 3D 模型（js/vehicle_model.js，由 OHT.glb 轉出）----------
-//   body：車體（前後外殼、頂蓋）；shift：側移＋捲揚單元（跟著側移動）；grip：夾爪（跟著捲揚上下，原點在夾爪底面）
+//   shift：側移＋捲揚單元（跟著側移動）；grip：夾爪（跟著捲揚上下，原點在夾爪底面）
 //   near 近看用、far 遠看用（簡化）。每個三角形一個顏色，用頂點色畫，所以一個部件只要一次 draw call
 // 夾爪模組底部往內挖一個凹槽：FOUP 被夾起來時，頂部 flange 和兩片 C 型爪都在凹槽裡
 //   模型底面是 y≈0 的一片方形（x -0.316～0.323、z ±0.316，兩個三角形），裡面的零件從 y 0.08 以上才開始，
@@ -161,7 +173,7 @@ const MODEL = (() => {
     g.computeVertexNormals(); return g;
   };
   const M = OHT_MODEL.meta, out = { meta: M, near: {}, far: {} };
-  for (const k of ['body', 'shift', 'grip', 'sensor']) { out.near[k] = geo(OHT_MODEL.near[k], k === 'grip'); out.far[k] = geo(OHT_MODEL.far[k]); }
+  for (const k of ['shift', 'grip', 'sensor']) { out.near[k] = geo(OHT_MODEL.near[k], k === 'grip'); out.far[k] = geo(OHT_MODEL.far[k]); }
   out.mat = vcMat({ roughness: 0.5, metalness: 0.15 });
   // 前後狀態燈：貼在前後外殼頂部下緣的一條燈帶
   out.ledGeo = new THREE.BoxGeometry(0.012, 0.035, 0.62);
@@ -205,6 +217,14 @@ function createVehicle(seg, d) {
   const plateGeo = new THREE.PlaneGeometry(0.34, 0.19);
   const pf = add(new THREE.Mesh(plateGeo, plateMat), OX + 0.006, -0.65, 0); pf.rotation.y = Math.PI / 2;
   const pr = add(new THREE.Mesh(plateGeo, plateMat), -OX - 0.006, -0.65, 0); pr.rotation.y = -Math.PI / 2;
+  // 車尾反光（照現場照片）：
+  //   兩片小擋板從頂部防撞板底下垂下來，從上往下看排成 V 字（尖端靠車身、開口朝車尾），在車尾正中間
+  const flapTop = VISOR_TOP - VISOR_H;
+  const VX = -OX - 0.02, VZ = 0, VA = Math.PI / 4, VGAP = 0.06;                // V 字尖端位置、每片和車尾面的夾角、尖端兩片分開的距離
+  [-1, 1].forEach(s => {                                                          // 兩片各往左右後方斜出去，尖端不相連
+    const f = add(new THREE.Mesh(VG.flapGeo, VG.reflMat), VX - Math.sin(VA) * 0.05, flapTop - 0.085, VZ + s * (VGAP / 2 + Math.cos(VA) * 0.05));
+    f.rotation.y = -s * VA; f.castShadow = true;
+  });
   add(box(1.12, 0.05, 0.92, VG.gray), 0, -0.265, 0);                       // 側移固定節（吊在車頂下）
   const body = cap;
 
@@ -252,18 +272,14 @@ function createVehicle(seg, d) {
     });
   });
 
-  // E84 光通訊器（PIO）天車端：裝在車頂、靠機台那一側的邊緣，收發窗朝下對著機台頂部那一顆；停在 Port 上方時正好對準
-  const pioMat = new THREE.MeshStandardMaterial({ color: 0x0b1220, emissive: 0x000000, roughness: 0.4 });
-  add(box(0.1, 0.06, 0.1, VG.gray), PIO_X, VPIO.y + 0.036, VPIO.z);
-  add(box(0.06, 0.03, 0.06, VG.gray), PIO_X, VPIO.y + 0.05, -0.52);            // 固定座（接到車身側面）
-  add(box(0.05, 0.012, 0.05, pioMat), PIO_X, VPIO.y, VPIO.z);
+  // E84 光通訊器（PIO）天車端裝在夾爪單元裡面，外面看不到，所以不畫
   const label = makeLabel(id, { scale: 0.62, w: 160, bg: '#' + accent.getHexString() + 'dd', fg: '#0b0f14' });
   scene.add(label); labels.push(label); label.visible = showLabels;   // 名牌不放在車子群組裡：遠看（簡化外形）時也看得到
   scene.add(g);
   const v = { id, seg, d, prevSeg: null, route: [], target: null, v: 0, state: 'idle', op: null, job: null, carry: null, timer: 0,
     hoist: 0, hv: 0, shift: 0, guard: 0, claw: 0, dist: 0,          // 機構狀態：捲揚深度、捲揚速度、側移量、防墜開度(0關1開)、夾爪(0開1合)
     group: g, bogies, shiftG, stages, drum, gripper, belts, fingers, guards, label,
-    topMat: capMat, ledMat, pioMat, color: '#' + accent.getHexString() };
+    topMat: capMat, ledMat, color: '#' + accent.getHexString() };
   [cap, ...pads, front, rear, housing, gm].forEach(m => pickables.push(m));
   if (xray) setXrayMat(capMat, true);
   setHiddenParts(v);
@@ -271,7 +287,7 @@ function createVehicle(seg, d) {
   vehicles.push(v); placeVehicle(v); return v;
 }
 // 走行部（在軌道裡）和捲揚鼓（在盒子裡）平常看不到，只在透視模式才畫，省效能
-function setHiddenParts(v) { v.bogies.forEach(b => b.visible = xray || !!v.lift); v.drum.visible = xray; }
+function setHiddenParts(v) { const d = !!v.lift && v.bogiesD; v.bogies.forEach(b => b.visible = !d && (xray || !!v.lift)); if (v.bogiesD) v.bogiesD.forEach(b => b.visible = !!d); v.drum.visible = xray; }
 function placeVehicle(v, detailed = true) {
   const pa = pathAhead(v, 0.6);
   const [x, z] = pointAlong(v, 0, pa), [x2, z2] = pointAlong(v, 0.05, pa);
@@ -285,7 +301,13 @@ function placeVehicle(v, detailed = true) {
   if (!detailed) return;                                             // 遠處只畫簡化外形，下面的細節不用算
   // 走行部：台車跟著自己所在位置的軌道方向轉，輪子依行走距離轉動
   const th = v.group.rotation.y, c = Math.cos(th), sn = Math.sin(th);
-  v.bogies.forEach(b => {
+  // 放到維修區地面的車：軌道上面是開的、人員直接看得到走行部，改用精細版（travel_detail.js，前面那組轉 180°、電控面朝內）
+  //   第一次用到才建、之後留著；升回軌道就換回簡化版
+  const useD = !!v.lift && typeof OHTTravelDetail !== 'undefined';
+  if (useD && !v.bogiesD) v.bogiesD = [.42, -.42].map(ox => { const b = OHTTravelDetail.create(ox, ox > 0 ? -1 : 1); b.traverse(o => { o.castShadow = true; }); v.group.add(b); return b; });
+  const TMv = useD ? OHTTravelDetail : OHTTravelModel, list = useD ? v.bogiesD : v.bogies;
+  if (useD) v.bogies.forEach(b => b.visible = false); else if (v.bogiesD) v.bogiesD.forEach(b => b.visible = false);
+  list.forEach(b => {
     b.visible=xray || !!v.lift; if(!b.visible)return;
     const ox = b.userData.ox, [bx, bz] = pointAlong(v, ox, pa), [bx2, bz2] = pointAlong(v, ox + 0.05, pa);
     const wx = bx - x, wz = bz - z;
@@ -293,8 +315,8 @@ function placeVehicle(v, detailed = true) {
     let rel = Math.atan2(-(bz2 - bz), bx2 - bx) - th;
     rel = ((rel + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
     b.rotation.y = rel;
-    OHTTravelModel.mountYaw(b, -rel);                                  // 回轉軸承以下（底座、連接座）固定在車身上，不跟著台車轉
-    OHTTravelModel.update(b,v,ox>0);
+    TMv.mountYaw(b, -rel);                                             // 回轉軸承以下（底座、連接座）固定在車身上，不跟著台車轉
+    TMv.update(b,v,ox>0);
   });
   v.stages.forEach(st => st.position.z = v.shift * st.userData.f);
   v.drum.rotation.x = v.hoist / DRUM_R;

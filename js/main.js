@@ -115,7 +115,7 @@ function loop(now) {
     }
   }
   if (e84Demo) e84DemoTick();
-  pioVisuals(clock.elapsedTime);                                   // E84 PIO 燈號、光束（要在 updateVisuals 前，燈號一起寫回）
+  pioVisuals(clock.elapsedTime);                                   // 機台端 E84 PIO 燈號（要在 updateVisuals 前，燈號一起寫回）
   updateVisuals(clock.elapsedTime);
   alarmTick(paused ? 0 : dt * speed);
   updateLabelLod(dt);

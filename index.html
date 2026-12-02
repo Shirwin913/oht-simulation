@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>OHT 天車 3D 模擬</title>
-<link rel="stylesheet" href="css/style.css?v=7831edfa1e6b">
+<link rel="stylesheet" href="css/style.css?v=88adaafc12f8">
 </head>
 <body>
 <div id="app"></div>
@@ -69,9 +69,7 @@
   <div class="ptab" data-ptab="alarm">
     <div class="sec">觸發異常（教學）</div>
     <div class="alarmBtns">
-      <button data-alarm="vehicle">天車故障停車</button><button data-alarm="transfer">取放貨異常</button>
-      <button data-alarm="machine">機台當機</button><button data-alarm="track">軌道區段封鎖</button>
-      <button data-alarm="ap">無線 AP 斷線</button><button data-alarm="host">派車系統當機</button><button data-alarm="curtain">光閘遮斷（E84 中斷）</button><button data-alarm="hand">換手失敗</button><button data-alarm="hodrop">HO 中斷（交握前：送回儲位）</button><button data-alarm="homid">HO 中斷（取放中：卡住）</button><button data-alarm="foreign">FOUP 上有異物（手機／筆）</button><button data-alarm="tilt">夾爪夾歪（張力異常）</button><button data-alarm="claw">夾爪狀態不明</button><button data-alarm="near">貨離機台很近時停住</button><button data-alarm="cantrec">天車無法賦歸（斷線／伺服）</button><button data-alarm="norec">無法復歸（要推車）</button>
+      <button data-alarm="curtain">光閘遮斷（E84 中斷）</button><button data-alarm="hand">換手失敗</button><button data-alarm="hodrop">HO 中斷（交握前：送回儲位）</button><button data-alarm="homid">HO 中斷（取放中：卡住）</button><button data-alarm="foreign">FOUP 上有異物（手機／筆）</button><button data-alarm="tilt">夾爪夾歪（張力異常）</button><button data-alarm="claw">夾爪狀態不明</button><button data-alarm="cantrec">天車無法賦歸（斷線／伺服）</button><button data-alarm="norec">無法復歸（要推車）</button>
     </div>
     <div class="row"><label style="flex:auto;display:flex;align-items:center;gap:6px"><input type="checkbox" id="autoAlarm">隨機自動發生（約每 2～4 分鐘，會自動復歸）</label></div>
     <div class="sec">目前的異常（點一筆看說明）</div>
@@ -98,12 +96,11 @@
     <div class="card benchBox"><div class="ch">📊 比較實驗</div>
       <div class="mut" style="margin-bottom:6px">用同一組亂數，把下面勾的組合各跑一次（背景快轉、不畫畫面），最後出一張比較表。</div>
       <div class="row"><label>情境</label><select id="bScen" style="flex:1">
-        <option value="normal">正常運作</option><option value="fewer">天車較少（36 台）</option><option value="peak">任務尖峰</option>
-        <option value="host">派車系統當機 5 分鐘</option><option value="apstorm">AP／閘道器連續斷線</option><option value="jam">天車故障擋路</option></select></div>
+        <option value="normal">正常運作</option><option value="fewer">天車較少（36 台）</option><option value="peak">任務尖峰</option><option value="jam">天車故障擋路</option></select></div>
       <div id="bScenDesc" class="mut" style="font-size:11.5px;margin:-2px 0 4px 82px"></div>
       <div class="row"><label>每種跑</label><select id="bHours" style="flex:1"><option value="0.5">30 分鐘（快）</option><option value="1" selected>1 小時</option><option value="2">2 小時</option></select></div>
       <div class="row"><label>亂數種子</label><input id="bSeed" type="number" style="flex:1;min-width:0"></div>
-      <div class="row"><label style="flex:auto;display:flex;align-items:center;gap:6px"><input type="checkbox" id="bAlarms">加上隨機異常（天車故障、機台當機…）</label></div>
+      <div class="row"><label style="flex:auto;display:flex;align-items:center;gap:6px"><input type="checkbox" id="bAlarms">加上隨機異常（天車故障、取放貨異常…）</label></div>
       <div class="bcombos">
         <label><input type="checkbox" id="bCombo0" checked>固定 AP＋中央派車</label><label><input type="checkbox" id="bCombo1" checked>固定 AP＋自主接任務</label>
         <label><input type="checkbox" id="bCombo2" checked>Mesh＋中央派車</label><label><input type="checkbox" id="bCombo3" checked>Mesh＋自主接任務</label></div>
@@ -158,7 +155,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
-<script src="js/vehicle_model.js?v=dd110a72b6d9"></script>
+<script src="js/vehicle_model.js?v=8f101f963604"></script>
 <script>
 // 載入程式：
 //   線上（GitHub Pages）→ 只載入一個合併檔 js/app.bundle.js（一次請求，比 28 個檔案一個一個抓快很多）
@@ -199,7 +196,7 @@
   ];
   var dev = location.protocol === 'file:' || /[?&]dev\b/.test(location.search), t = Date.now();
   if (dev) files.forEach(function (f) { document.write('<script src="js/' + f + '?t=' + t + '"><\/script>'); });
-  else document.write('<script src="js/app.bundle.js?v=9ad8e8f4eb44"><\/script>');
+  else document.write('<script src="js/app.bundle.js?v=68dc94f51859"><\/script>');
 })();
 </script>
 </body>

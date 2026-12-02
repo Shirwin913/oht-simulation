@@ -11,51 +11,107 @@ function buildLifter(LI) {
   const f = frameAt(LI.seg, LI.d);
   const g = new THREE.Group(); g.position.set(f.x, 0, f.z); g.rotation.y = f.th; scene.add(g);
   // 區域座標：x ＝ 沿軌道方向，z ＝ 軌道左右
+  // 照現場照片：被放下來的那段軌道兩端各有一塊吊板，吊板正面左右各三顆凸輪滾輪（cam follower）夾著垂直導軌；
+  //   吊板兩側各一條白色齒形皮帶（timing belt）往上拉到頂上的皮帶輪，馬達在頂上帶動兩端的皮帶輪
   const b = makeBatch();
-  const PX = 1.8, PZ = 1.05, TOP = H + 0.8, YEL = 0xf2c230, DARK = 0x2f3740;
-  const post = new THREE.BoxGeometry(0.16, TOP, 0.16);
-  [[PX, PZ], [PX, -PZ], [-PX, PZ], [-PX, -PZ]].forEach(([x, z]) => b.add(post, YEL, g, x, TOP / 2, z));
-  const beamX = new THREE.BoxGeometry(2 * PX + 0.16, 0.18, 0.16), beamZ = new THREE.BoxGeometry(0.16, 0.18, 2 * PZ + 0.16);
-  [PZ, -PZ].forEach(z => b.add(beamX, YEL, g, 0, TOP, z));
-  [PX, -PX, 0.9, -0.9].forEach(x => b.add(beamZ, YEL, g, x, TOP, 0));
-  // 頂上：馬達＋減速機，兩根捲筒軸（鏈條從捲筒放下來）
-  b.add(new THREE.BoxGeometry(0.6, 0.42, 0.5), 0x3a4652, g, 0, TOP + 0.3, 0);
-  b.add(new THREE.BoxGeometry(0.34, 0.3, 0.34), 0x1f2937, g, 0.45, TOP + 0.25, 0);
-  const shaft = new THREE.CylinderGeometry(0.11, 0.11, 2.0, 24).rotateZ(Math.PI / 2);
-  [0.62, -0.62].forEach(z => b.add(shaft, 0x6b7280, g, 0, TOP + 0.2, z));
-  // 地面：只有黃黑斑馬紋警示區（現場沒有圍籬、工作桌、地面平台）
-  const FX = 2.3, FZ = 1.55;
-  // 工具櫃、零件架（擺在 Bay 中間的走道上）
-  b.add(new THREE.BoxGeometry(0.6, 1.1, 0.5), 0xc0392b, g, 1.55, 0.55, 2.55);        // 紅色工具櫃
-  b.add(new THREE.BoxGeometry(1.2, 1.8, 0.45), 0x6b7682, g, -1.9, 0.9, 2.65);        // 零件架
-  [0.45, 0.95, 1.45].forEach(y => b.add(new THREE.BoxGeometry(1.18, 0.04, 0.44), 0x9aa5b1, g, -1.9, y, 2.65));
-  b.add(new THREE.BoxGeometry(0.35, 0.25, 0.3), 0x2563eb, g, -2.1, 1.6, 2.65);       // 備品盒
-  b.add(new THREE.BoxGeometry(0.35, 0.25, 0.3), 0x16a34a, g, -1.65, 1.1, 2.65);
+  const TOP = H + 0.8, ALU = 0xc5ccd2, DARK = 0x2f3740;
+  // 照片的比例：吊板寬度跟軌道差不多（稍微寬一點），高度約寬度的 1/3；滾輪集中在吊板中間，左右各三顆排成 V 字，
+  //   夾著中間那兩條垂直導軌；皮帶在吊板左右最外側
+  const PX = LIFT_HALF - 0.02, PW = 0.72, PH = 0.25;                        // 吊板位置（活動軌道兩端）、寬、高
+  const GX = PX + 0.03, GZ = 0.092;                                         // 垂直導軌：在滾輪那一面，軌道中心左右各一條
+  const BZ = PW / 2 - 0.03;                                                 // 皮帶的 z
+  // 導軌從天花板往下吊到軌道上方（地面沒有柱子）：活動軌道在上面時，吊板上的滾輪夾著導軌定位
+  const CEIL = 10.5, G0 = H + 0.36, gl = CEIL - G0;
+  const guide = new THREE.BoxGeometry(0.03, gl, 0.018);
+  [[GX, GZ], [GX, -GZ], [-GX, GZ], [-GX, -GZ]].forEach(([x, z]) => {
+    b.add(guide, 0x9aa4ad, g, x, G0 + gl / 2, z);
+    b.add(new THREE.BoxGeometry(0.03, gl, 0.05), ALU, g, x + Math.sign(x) * 0.03, G0 + gl / 2, z);         // 導軌背後的鋁擠型
+    b.add(new THREE.BoxGeometry(0.05, 0.03, 0.06), 0x6b7682, g, x, G0 + 0.015, z);                          // 導軌下端的擋塊
+    b.add(new THREE.BoxGeometry(0.14, 0.03, 0.12), 0x6b7682, g, x, CEIL - 0.015, z);                        // 天花板吊座
+  });
+  // 頂上：兩端各一根橫樑跨過軌道、兩根縱樑；皮帶輪＋傳動軸；中間一顆馬達＋減速機
+  const beamZ = new THREE.BoxGeometry(0.1, 0.12, PW + 0.1), beamX = new THREE.BoxGeometry(2 * GX + 0.2, 0.1, 0.08);
+  [GX + 0.06, -GX - 0.06].forEach(x => b.add(beamZ, ALU, g, x, TOP, 0));
+  [PW / 2, -PW / 2].forEach(z => b.add(beamX, ALU, g, 0, TOP + 0.02, z));
+  const pulley = new THREE.CylinderGeometry(0.06, 0.06, 0.05, 24).rotateZ(Math.PI / 2);
+  const shaft = new THREE.CylinderGeometry(0.018, 0.018, 2 * BZ, 12).rotateX(Math.PI / 2);
+  [PX, -PX].forEach(x => {
+    [BZ - 0.06, -BZ + 0.06].forEach(z => b.add(pulley, 0xb8bec4, g, x, TOP - 0.12, z));
+    b.add(shaft, 0x6b7280, g, x, TOP - 0.12, 0);
+  });
+  b.add(new THREE.CylinderGeometry(0.02, 0.02, 2 * PX, 12).rotateZ(Math.PI / 2), 0x6b7280, g, 0, TOP + 0.16, 0);   // 兩端皮帶輪的連動軸
+  b.add(new THREE.BoxGeometry(0.5, 0.36, 0.42), 0x3a4652, g, 0, TOP + 0.28, 0);       // 減速機
+  b.add(new THREE.CylinderGeometry(0.13, 0.13, 0.36, 24).rotateZ(Math.PI / 2), 0x111827, g, 0.43, TOP + 0.28, 0);   // 黑色伺服馬達
+  // 交通錐（照現場：粉紅色、兩圈淺色反光帶，放在維修區旁邊）
+  const cone = new THREE.CylinderGeometry(0.035, 0.17, 0.7, 20), band = h => new THREE.CylinderGeometry(0.17 - 0.134 * h - 0.004, 0.17 - 0.134 * (h - 0.06) + 0.004, 0.042, 20);
+  [[GX + 0.7, 1.15], [-GX - 0.7, -1.15]].forEach(([x, z]) => {
+    b.add(new THREE.BoxGeometry(0.4, 0.035, 0.4), 0x2b2f36, g, x, 0.018, z);
+    b.add(cone, 0xf0567a, g, x, 0.385, z);
+    [0.45, 0.68].forEach(h => b.add(band(h), 0xf3e9ea, g, x, 0.035 + h * 0.7, z));
+  });
+  // 捲揚機的控制電箱：放在 Bay 中間走道上，正面朝走道（背對活動軌道）；人員在這裡操作升降
+  //   電箱自己一個群組（轉 180°），裡面的座標：正面在 -z
+  const cg = new THREE.Group(); cg.position.set(-0.9, 0, 2.3); cg.rotation.y = Math.PI; g.add(cg); g.updateMatrixWorld(true);
+  const KX = 0, KZ = 0, KW = 0.8, KH = 1.85, KD = 0.5, KF = KZ - KD / 2;   // KF＝正面的 z
+  b.add(new THREE.BoxGeometry(KW, 0.1, KD - 0.04), 0x2b2f36, cg, KX, 0.05, KZ);                      // 底座
+  b.add(new THREE.BoxGeometry(KW, KH, KD), 0xbfc6cc, cg, KX, 0.1 + KH / 2, KZ);                     // 箱體
+  b.add(new THREE.BoxGeometry(KW + 0.04, 0.04, KD + 0.04), 0xa9b1b8, cg, KX, 0.1 + KH + 0.02, KZ);  // 頂蓋
+  b.add(new THREE.BoxGeometry(0.008, KH - 0.12, 0.012), 0x8f989f, cg, KX, 0.1 + KH / 2, KF - 0.004); // 兩扇門中間的縫
+  [-1, 1].forEach(k => b.add(new THREE.BoxGeometry(0.025, 0.14, 0.03), 0x3a4048, cg, KX + k * 0.06, 0.95, KF - 0.015));   // 門把
+  b.add(new THREE.BoxGeometry(0.3, 0.2, 0.012), 0xdfe3e6, cg, KX - 0.2, 0.45, KF - 0.006);          // 下方散熱口
+  for (let i = 0; i < 5; i++) b.add(new THREE.BoxGeometry(0.26, 0.012, 0.014), 0x8f989f, cg, KX - 0.2, 0.38 + i * 0.035, KF - 0.01);
+  b.add(new THREE.BoxGeometry(0.36, 0.07, 0.012), 0xf3f4f6, cg, KX + 0.18, 1.82, KF - 0.006);       // 銘牌
+  // 正面：操作螢幕、按鈕（綠＝上升、黃＝下降、白＝重置）、紅色急停（黃色底座）
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.24, 0.02), new THREE.MeshStandardMaterial({ color: 0x0b1a26, emissive: 0x1d6fa5, emissiveIntensity: 0.6 }));
+  panel.position.set(KX - 0.16, 1.45, KF - 0.012); cg.add(panel);
+  const btnGeo = new THREE.CylinderGeometry(0.028, 0.028, 0.03, 16).rotateX(Math.PI / 2);
+  [[0x22c55e, 0.14, 1.52], [0xf59e0b, 0.24, 1.52], [0xe5e7eb, 0.14, 1.4], [0x3b82f6, 0.24, 1.4]].forEach(([c, dx, y]) => {
+    const m = new THREE.Mesh(btnGeo, new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.35 })); m.position.set(KX + dx, y, KF - 0.016); cg.add(m);
+  });
+  b.add(new THREE.CylinderGeometry(0.06, 0.06, 0.012, 24).rotateX(Math.PI / 2), 0xfacc15, cg, KX + 0.19, 1.2, KF - 0.006);   // 急停底座
+  const estop = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 0.05, 24).rotateX(Math.PI / 2), mat(0xdc2626, { roughness: 0.35 }));
+  estop.position.set(KX + 0.19, 1.2, KF - 0.035); cg.add(estop);
+  [-0.06, 0.06].forEach((dx, i) => {                                                               // 電源燈、運轉燈
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.02, 14).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: i ? 0x22c55e : 0xffffff, emissive: i ? 0x22c55e : 0xffffff, emissiveIntensity: 0.8 }));
+    m.position.set(KX - 0.16 + dx, 1.65, KF - 0.01); cg.add(m);
+  });
+  const kLabel = makeLabel(`${LI.name} 控制箱`, { scale: 0.55, w: 280, bg: 'rgba(51,65,85,.9)' }); kLabel.position.set(KX, 0.1 + KH + 0.35, KZ); cg.add(kLabel); labels.push(kLabel);
   scene.add(b.build(vcMat({ metalness: 0.35, roughness: 0.55 })));
 
-  // 地上的斑馬紋（貼在平台四周）
-  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
-  const cx = cv.getContext('2d'); cx.fillStyle = '#facc15'; cx.fillRect(0, 0, 256, 64); cx.fillStyle = '#111827';
-  for (let i = -2; i < 12; i++) { cx.beginPath(); cx.moveTo(i * 32, 64); cx.lineTo(i * 32 + 16, 64); cx.lineTo(i * 32 + 48, 0); cx.lineTo(i * 32 + 32, 0); cx.fill(); }
-  const tex = new THREE.CanvasTexture(cv); tex.wrapS = THREE.RepeatWrapping; tex.repeat.set(3, 1);
-  const zebra = new THREE.Mesh(new THREE.PlaneGeometry(2 * FX, 2 * FZ), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 }));
-  zebra.rotation.x = -Math.PI / 2; zebra.position.y = 0.015; zebra.receiveShadow = true; g.add(zebra);
-
-  // 會動的部分：一小段軌道＋吊架（跟著天車一起升降），四條吊鏈
+  // 會動的部分：一小段軌道＋兩端吊板（跟著天車一起升降），四條齒形皮帶
   const carrier = new THREE.Group(); g.add(carrier);
   const L = 2 * LIFT_HALF + 0.04;
-  [[new THREE.BoxGeometry(L, 0.018, 0.62), 0.293, 0], [new THREE.BoxGeometry(L, 0.452, 0.023), 0.076, 0.2985], [new THREE.BoxGeometry(L, 0.452, 0.023), 0.076, -0.2985],   // 斷面跟 track.js 直軌一樣（縫 ±0.174）
+  // 斷面跟 track.js 直軌一樣（縫 ±0.174），但照現場：活動軌道上面是開的（沒有頂板），從上面直接看得到天車的走行機構
+  [[new THREE.BoxGeometry(L, 0.452, 0.023), 0.076, 0.2985], [new THREE.BoxGeometry(L, 0.452, 0.023), 0.076, -0.2985],
    [new THREE.BoxGeometry(L, 0.03, 0.113), -0.135, 0.2305], [new THREE.BoxGeometry(L, 0.03, 0.113), -0.135, -0.2305]]
     .forEach(([geo, y, z]) => { const m = new THREE.Mesh(geo, railMat); m.position.set(0, y, z); m.castShadow = true; carrier.add(m); });
-  const frameMat = mat(YEL, { metalness: 0.4 });
-  [0.9, -0.9].forEach(x => { const m = box(0.14, 0.12, 1.5, frameMat); m.position.set(x, 0.25, 0); carrier.add(m); });
-  const lon = box(L, 0.1, 0.1, frameMat); lon.position.set(0, 0.25, 0); carrier.add(lon);
-  [LIFT_HALF, -LIFT_HALF].forEach(x => { const m = box(0.05, 0.36, 0.7, mat(0x111827)); m.position.set(x, 0, 0); carrier.add(m); });   // 兩端的擋車板
-  const chainMat = mat(0x4b5563, { metalness: 0.8, roughness: 0.35 });
-  const chainGeo = new THREE.CylinderGeometry(0.025, 0.025, 1, 10);
-  const chains = [[0.9, 0.62], [0.9, -0.62], [-0.9, 0.62], [-0.9, -0.62]].map(([x, z]) => {
-    const m = new THREE.Mesh(chainGeo, chainMat); m.userData.x = x; m.userData.z = z; g.add(m); return m;
+  const plateMat = mat(0xdcdad0, { metalness: 0.25, roughness: 0.5 }), aluMat = mat(ALU, { metalness: 0.5, roughness: 0.4 }), steel = mat(0xb8bec4, { metalness: 0.75, roughness: 0.3 });
+  // 軌道頂部左右兩條鋁擠型邊框（沿整段），兩端各一根橫樑壓在軌道頂上；吊板直接鎖在這根橫樑上
+  [0.29, -0.29].forEach(z => { const m = box(2 * LIFT_HALF, 0.07, 0.07, aluMat); m.position.set(0, 0.337, z); carrier.add(m); });
+  const ENDY = 0.302 + 0.05;                                                        // 兩端橫樑中心（坐在軌道頂上，高 0.1）
+  [PX - 0.02, -PX + 0.02].forEach(x => { const m = box(0.1, 0.1, PW + 0.02, aluMat); m.position.set(x, ENDY, 0); carrier.add(m); });
+  const PY = ENDY + 0.05 + PH / 2;                                                  // 吊板中心高度（軌道中心為 0）：直接坐在兩端橫樑上
+  const roller = new THREE.CylinderGeometry(0.034, 0.034, 0.03, 24).rotateZ(Math.PI / 2), hole = new THREE.CylinderGeometry(0.012, 0.012, 0.032, 12).rotateZ(Math.PI / 2);
+  const holeMat = mat(0x2b2f36);
+  [PX, -PX].forEach(x => {
+    const s = Math.sign(x), p = box(0.03, PH, PW, plateMat); p.position.set(x, PY, 0); carrier.add(p);   // 吊板
+    // 正面左右各三顆凸輪滾輪：外上、內中、外下（V 字），中間夾著垂直導軌
+    [-1, 1].forEach(k => [[0.135, 0.07], [0.05, -0.015], [0.135, -0.07]].forEach(([dz, dy]) => {
+      const r = new THREE.Mesh(roller, steel); r.position.set(x + s * 0.03, PY + dy, k * dz); r.castShadow = true; carrier.add(r);
+      const h = new THREE.Mesh(hole, holeMat); h.position.set(x + s * 0.031, PY + dy, k * dz); carrier.add(h);
+    }));
   });
+  // 齒形皮帶：從吊板兩側往上到頂上的皮帶輪（長度每幀依吊板高度更新）；貼圖畫出齒
+  const tc = document.createElement('canvas'); tc.width = 16; tc.height = 64; const tx = tc.getContext('2d');
+  tx.fillStyle = '#efece3'; tx.fillRect(0, 0, 16, 64); tx.fillStyle = '#cfcabb'; for (let i = 0; i < 64; i += 8) tx.fillRect(0, i, 16, 3);
+  const beltTex = new THREE.CanvasTexture(tc); beltTex.wrapS = beltTex.wrapT = THREE.RepeatWrapping;
+  const beltMat = new THREE.MeshStandardMaterial({ map: beltTex, roughness: 0.6 });
+  const beltGeo = new THREE.BoxGeometry(0.05, 1, 0.012);
+  const chains = [];
+  [PX, -PX].forEach(x => [BZ, -BZ].forEach(z => {                                  // 吊板左右最外側，往上接到皮帶輪外緣
+    const m = new THREE.Mesh(beltGeo, beltMat.clone()); m.material.map = beltTex.clone(); m.material.map.needsUpdate = true;
+    m.userData.x = x; m.userData.z = z; g.add(m); chains.push(m);
+  }));
   // 頂上的旋轉警示燈：升降時閃
   const beaconMat = mat(0xf59e0b, { emissive: 0xf59e0b, emissiveIntensity: 0 });
   const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.22, 24), beaconMat); beacon.position.set(-0.45, TOP + 0.62, 0); g.add(beacon);
@@ -72,8 +128,11 @@ function updateMaintVisuals(t) {
   for (const L of LIFTERS) {
     const LF = L.vis, y = liftY(L.rail);
     LF.carrier.position.y = y;
-    const top = LF.TOP + 0.2, bot = y + 0.3;
-    for (const c of LF.chains) { c.position.set(c.userData.x, (top + bot) / 2, c.userData.z); c.scale.y = Math.max(0.01, top - bot); }
+    const top = LF.TOP - 0.12, bot = y + 0.652;                        // 皮帶：頂上皮帶輪 → 吊板上緣（0.302＋0.1＋吊板高 0.25）
+    for (const c of LF.chains) {
+      const len = Math.max(0.01, top - bot); c.position.set(c.userData.x, (top + bot) / 2, c.userData.z); c.scale.y = len;
+      c.material.map.repeat.set(1, len * 12); c.material.map.offset.y = -bot * 12;   // 齒的間距固定，皮帶動的時候齒跟著動
+    }
     const v = L.busy, moving = v && (v.state === 'maintLower' || v.state === 'maintRaise');
     LF.beaconMat.emissiveIntensity = moving ? (Math.sin(t * 10) > 0 ? 2 : 0.1) : (v && v.state === 'repair' ? 0.4 : 0);
     const txt = lifterText(L);
@@ -192,7 +251,7 @@ function renderMaintCard() {
   c.innerHTML = `<div class="hd"><span>🔧 車輛維修區・捲揚機（Lifter）</span><button id="acClose">✕</button></div>
     <div class="mut">${LIFTERS.map(L => `${L.name}（${L.bay.name}）：${lifterText(L)}`).join(' · ')} · 排隊 ${maintQueue.length} 台 · 已修好 ${maintDone} 台</div>
     <h4>這是什麼</h4><p>天車吊在天花板的軌道上，人員爬上去修既危險又不方便。所以會在一條專用的 Bay 設「車輛維修區」，
-    軌道上有一段是活動的：天車開到這段軌道上停好，捲揚機就把<b>天車連同這段軌道</b>一起用鏈條慢慢放到地面，人員站在地上就能檢修。</p>
+    軌道上有一段是活動的：天車開到這段軌道上停好，捲揚機就把<b>天車連同這段軌道</b>一起用齒形皮帶慢慢放到地面（兩端的吊板沿垂直導軌滑動），人員站在地上就能檢修。</p>
     <h4>流程</h4><ol><li>天車排進維修區（故障車、或是到了定期保養的時間）</li><li>手上有貨的先送完；還沒取到貨的任務取消，交給別台</li>
     <li>開到捲揚機上方停好 → 捲揚機下降（頂上黃燈閃）</li><li>地面維修／保養（倒數計時）</li><li>捲揚機上升，軌道接回去 → 天車重新上線</li></ol>
     <h4>要注意的地方</h4><ul class="impact"><li>全廠有 ${LIFTERS.length} 個維修區，每一台捲揚機一次只能修一台：軌道降下去時那段是斷的。排隊的車會被叫去離自己最近、空著的那一台</li>

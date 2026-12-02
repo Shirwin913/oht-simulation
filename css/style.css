@@ -150,6 +150,8 @@ button.ok:hover { background:#166534; }
 #hmi .rec li.ok { color:#15803d; }
 #hmi .rec li.cur { background:#fef3c7; color:#92400e; font-weight:700; border:1px solid #f59e0b; }
 #hmi .rec li button { padding:1px 8px; margin-left:4px; }
+#hmi .rec li.opt { list-style:none; margin-left:-14px; background:#eff6ff; border:1px dashed #93c5fd; color:#1e3a8a; }   /* 可選的「選賦歸方式」：只是提示，不算步驟 */
+#hmi .rec .cg button.sel { background:#1d4ed8; color:#fff; border-color:#1d4ed8; }
 #hmi .hmsg { display:flex; align-items:center; gap:8px; padding:6px 10px; border-top:1px solid #94a3b8; background:#f8fafc; }
 #hmi .hmsg div { flex:1; background:#fff; border:1px solid #cbd5e1; padding:5px 8px; min-height:16px; color:#b45309; font-weight:600; }
 #hmi .aclr { background:#dc2626 !important; color:#fff !important; border-color:#991b1b !important; }
@@ -188,7 +190,6 @@ button.ok:hover { background:#166534; }
 #commBadge { position:fixed; left:14px; top:62px; z-index:30; padding:5px 12px; border-radius:14px; font-size:12px; font-weight:700;
   background:rgba(8,47,73,.85); color:#a5f3fc; border:1px solid rgba(103,232,249,.6); pointer-events:none; }
 #commBadge.mesh { background:rgba(120,53,15,.88); color:#fde68a; border-color:rgba(251,191,36,.7); }
-
 /* ===== 右側面板：分頁整理 ===== */
 #panel .phead { display:flex; align-items:center; gap:6px; margin-bottom:8px; }
 #panel .phead h1 { flex:1; margin:0; font-size:16px; }

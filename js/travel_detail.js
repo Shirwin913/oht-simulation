@@ -1,5 +1,5 @@
-// travel_detail.js — 精細版走行模組（只給 3D 演示用：「看軌道」教學的走行機構、換手示範）
-// 全廠模擬的天車繼續用 travel_mechanism.js 的簡化版，所以工廠裡的效能不受影響。
+// travel_detail.js — 精細版走行模組（3D 演示：「看軌道」教學的走行機構、換手示範；還有放到維修區地面的天車，vehicle.js placeVehicle）
+// 全廠模擬的其他天車繼續用 travel_mechanism.js 的簡化版，所以工廠裡的效能不受影響。
 // 來源：OHT_Travel_Model_V31（照實車照片細修：扇形換手齒輪、電控面、安裝擋板、步進馬達、感測器橫桿…）。
 // 跟簡化版的差別：回轉軸承以下的連接座比較長（車廂要往下 0.10 m 才接得上）；create(ox, -1) 會把整組轉 180°，
 // 讓前面那組的電控面朝向後面那組。尺寸與傳動是示意，不是製造資料。OHT_TRAVEL 共用 travel_mechanism.js 的。

@@ -847,8 +847,8 @@ const OHTTravelModel = (() => {
 ;
 
 // ===== travel_detail.js =====
-// travel_detail.js — 精細版走行模組（只給 3D 演示用：「看軌道」教學的走行機構、換手示範）
-// 全廠模擬的天車繼續用 travel_mechanism.js 的簡化版，所以工廠裡的效能不受影響。
+// travel_detail.js — 精細版走行模組（3D 演示：「看軌道」教學的走行機構、換手示範；還有放到維修區地面的天車，vehicle.js placeVehicle）
+// 全廠模擬的其他天車繼續用 travel_mechanism.js 的簡化版，所以工廠裡的效能不受影響。
 // 來源：OHT_Travel_Model_V31（照實車照片細修：扇形換手齒輪、電控面、安裝擋板、步進馬達、感測器橫桿…）。
 // 跟簡化版的差別：回轉軸承以下的連接座比較長（車廂要往下 0.10 m 才接得上）；create(ox, -1) 會把整組轉 180°，
 // 讓前面那組的電控面朝向後面那組。尺寸與傳動是示意，不是製造資料。OHT_TRAVEL 共用 travel_mechanism.js 的。
@@ -2016,6 +2016,34 @@ function foupShape(w, d, rf, rb) {
   s.lineTo(x0 + rb, y1); s.quadraticCurveTo(x0, y1, x0, y1 - rb);
   s.lineTo(x0, y0 + rb); s.quadraticCurveTo(x0, y0, x0 + rb, y0); return s;
 }
+// 握把握持帶的局部座標：t＝沿握把方向、n＝離開外殼往外（側面 k）、b＝握持帶的寬度方向
+function bandFrame(curve, k, u) {
+  const t = curve.getTangentAt(u), b = new THREE.Vector3().crossVectors(t, new THREE.Vector3(0, 0, k)).normalize();
+  return { t, b, n: new THREE.Vector3().crossVectors(b, t).normalize() };
+}
+// 沿曲線掃出一條扁平長方形斷面的帶子（寬度可沿路變化 width(u)、厚度 th），兩端封口；面的方向逐片檢查，不會有翻面看不到的面
+function gripBand(curve, k, segs, width, th) {
+  const pos = [], rings = [];
+  for (let i = 0; i <= segs; i++) {
+    const u = i / segs, p = curve.getPointAt(u), f = bandFrame(curve, k, u), w = width(u) / 2;
+    rings.push({ f, c: [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sb, sn]) => p.clone().addScaledVector(f.b, sb * w).addScaledVector(f.n, sn * th / 2)) });
+  }
+  const tri = (a, b, c, want) => {
+    const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+    (n.dot(want) < 0 ? [a, c, b] : [a, b, c]).forEach(v => pos.push(v.x, v.y, v.z));
+  };
+  for (let i = 0; i < segs; i++) {
+    const A = rings[i], B = rings[i + 1];
+    for (let j = 0; j < 4; j++) {
+      const j2 = (j + 1) % 4, f = A.f;
+      const want = [f.n.clone().negate(), f.b, f.n, f.b.clone().negate()][j];   // 0-1 底面（貼外殼那面）、1-2 側、2-3 外面、3-0 側
+      tri(A.c[j], A.c[j2], B.c[j2], want); tri(A.c[j], B.c[j2], B.c[j], want);
+    }
+  }
+  [[rings[0], -1], [rings[segs], 1]].forEach(([R, s]) => { const want = R.f.t.clone().multiplyScalar(s); tri(R.c[0], R.c[1], R.c[2], want); tri(R.c[0], R.c[2], R.c[3], want); });
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return smoothNormals(g, 40);
+}
 const FG = (() => {
   const shell = new THREE.ExtrudeGeometry(foupShape(0.62, 0.64, 0.035, 0.22),
     { depth: 0.46, bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.018, bevelSegments: 3, curveSegments: 12 });
@@ -2050,15 +2078,27 @@ const FG = (() => {
     solidB.add(smoothNormals(floor,60),0x34383c,null,0,0,0);
     // 圓滑連續的底緣，不設外露齒塊。
     [-1,1].forEach(k => {
-      // 參考照片的寬版格柵握把：上段握持面寬，下段收成 S 形支臂。
-      // 握把最外緣離中心約 0.49 m：NTB 鐵架 FOUP 間距 1.0 m、STB 1.15 m，相鄰 FOUP 的握把才不會插在一起
-      const gripCurve=new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-.10,.535,k*.009),new THREE.Vector3(-.105,.52,k*.071),new THREE.Vector3(-.11,.47,k*.12),new THREE.Vector3(-.10,.37,k*.128),new THREE.Vector3(-.085,.265,k*.12),new THREE.Vector3(-.07,.205,k*.071),new THREE.Vector3(-.065,.19,k*.009)
-      ]);
-      const grip=new THREE.TubeGeometry(gripCurve,Q.tl,.032,Q.tr,false);
-      grip.scale(1,1,.78);grip.translate(0,0,k*.335);
-      solidB.add(grip,0x25292c,null,0,0,0);
-      [0,1].forEach(t=>{const q=gripCurve.getPoint(t);const end=new THREE.SphereGeometry(.041,Q.sw,Q.sh);end.scale(1,.9,.65);solidB.add(end,0x2b3034,null,q.x,q.y,k*.344);});
+      // 側面手提握把（照實物照片）：底部兩根圓柱立在底座邊緣，往上接一條寬扁的握持帶，
+      //   S 形斜斜往前上方爬（離外殼留手指空間），表面有方格防滑凸點，頂端用一個圓座固定在外殼上。
+      // 握把最外緣離中心約 0.42 m：NTB 鐵架 FOUP 間距 1.0 m、STB 1.15 m，相鄰 FOUP 的握把不會插在一起
+      const HX=.07;                                                     // 整支握把往門那側（+x）偏：照片裡握把頂端靠近前門框
+      const pts=[[-.172,.118,.366],[-.165,.19,.39],[-.12,.30,.402],[-.05,.40,.398],[.02,.47,.384],[.06,.515,.37]];
+      const gripCurve=new THREE.CatmullRomCurve3(pts.map(([x,y,z])=>new THREE.Vector3(x+HX,y,k*z)));
+      const bandW=u=>.052+.032*Math.sin(Math.PI*Math.min(1,u*1.15)), BAND_T=.022;   // 握持帶寬度（中段最寬約 8.4 cm）、厚度 2.2 cm
+      const band=gripBand(gripCurve,k,Q.tl,bandW,BAND_T);
+      solidB.add(band,0x25292c,null,0,0,0);
+      [-.198,-.146].forEach((x,i)=>{                                     // 底部兩根支柱（前面那根頭尖尖的）
+        solidB.add(new THREE.CylinderGeometry(.016,.017,.10,Q.cy/2),0x2b3034,null,x+HX,.095,k*.366);
+        if(i) solidB.add(new THREE.ConeGeometry(.016,.03,Q.cy/2),0x2b3034,null,x+HX,.16,k*.366);
+      });
+      const stem=new THREE.CylinderGeometry(.018,.022,.04,Q.cy/2);stem.rotateX(Math.PI/2);            // 握持帶頂端固定到外殼的圓座
+      solidB.add(stem,0x2b3034,null,.065+HX,.515,k*.355);
+      if (detailB) for(let r=0;r<12;r++) for(let c=-1;c<=1;c++) {          // 握持面的方格防滑凸點（近看才畫）
+        const u=.18+r*.055, p=gripCurve.getPointAt(u), f=bandFrame(gripCurve,k,u), w=bandW(u);
+        const bump=new THREE.BoxGeometry(.014,.006,.013);
+        bump.applyMatrix4(new THREE.Matrix4().makeBasis(f.b,f.n,f.t).setPosition(p.clone().addScaledVector(f.b,c*w*.3).addScaledVector(f.n,BAND_T/2+.002)));
+        detailB.add(bump,0x34393d,null,0,0,0);
+      }
       if (detailB) for(let i=0;i<25;i++) detailB.add(new THREE.BoxGeometry(.30,.003,.025),0x783916,null,-.025,.145+i*.014,k*.265);
       if (detailB) detailB.add(new THREE.BoxGeometry(.018,.39,.024),0x683416,null,-.17,.32,k*.27);
       // 頂部透明盒殼的補強肋，以低矮橘紅構件呈現。
@@ -2077,17 +2117,31 @@ const FG = (() => {
   };
   const solidHi = buildSolid({ cs: 24, bs: 5, bs2: 4, tl: 32, tr: 12, sw: 12, sh: 8, fl: 16, cy: 32 }, detailB);
   const solidLo = buildSolid({ cs: 6, bs: 2, bs2: 1, tl: 16, tr: 8, sw: 8, sh: 6, fl: 5, cy: 16 }, null);
-  // 黑色圓角密封框和乳白門蓋，所有細節隨門一起移動。
+  // 黑色圓角密封框，隨門一起移動（門板本身是平的，圖案都在貼圖上）。
   const doorB=makeBatch(),frameShape=foupShape(.63,.55,.03,.03);
   frameShape.holes.push(new THREE.Path(foupShape(.576,.498,.025,.025).getPoints(8).reverse()));
   const frame=new THREE.ExtrudeGeometry(frameShape,{depth:.014,bevelEnabled:false,curveSegments:6});
   frame.rotateY(Math.PI/2);frame.translate(.338,.335,0);doorB.add(frame,0x302c28,null,0,0,0);
-  for(const sign of [-1,1]) for(let j=0;j<5;j++) doorB.add(new THREE.BoxGeometry(.009,.006,.43),0xa74310,null,.3525,.335+sign*(.10+j*.026),0);
-  [-1,1].forEach(k=>{const lock=new THREE.CylinderGeometry(.024,.024,.01,12);lock.rotateZ(Math.PI/2);doorB.add(lock,0x6e4b32,null,.353,.335,k*.17);doorB.add(new THREE.BoxGeometry(.012,.025,.006),0x2d2b29,null,.361,.335,k*.17);});
-  const dc=document.createElement('canvas');dc.width=dc.height=256;const dx=dc.getContext('2d');
-  dx.fillStyle='#a94312';dx.fillRect(0,0,256,256);dx.strokeStyle='#df7b35';dx.lineWidth=3;dx.strokeRect(11,11,234,234);
-  dx.lineWidth=1;for(let i=0;i<8;i++){dx.strokeRect(28,24+i*8,200,3);dx.strokeRect(28,176+i*8,200,3);}
-  const doorTex=new THREE.CanvasTexture(dc);
+  // 門板貼圖：300×260（跟門板 0.60×0.52 m 同比例，字和圖案不會被拉扁）；門板蓋是一個平面，門鎖和箭頭都畫在貼圖上，不做凸出的零件
+  //   貼在門板 +x 面：貼圖左邊＝+z＝面對門的左手邊；門板範圍 y 0.075～0.595（貼圖上緣＝0.595）
+  const dc=document.createElement('canvas');dc.width=300;dc.height=260;const dx=dc.getContext('2d');
+  const toPx=(z,y)=>[(.30-z)/.60*300,(.595-y)/.52*260];
+  dx.fillStyle='#a94312';dx.fillRect(0,0,300,260);dx.strokeStyle='#df7b35';dx.lineWidth=3;dx.strokeRect(11,11,278,238);
+  // 門鎖（Load Port 開門用的兩個 latch key 圓盤）：斜對角，面對門看是左上、右下；跟門板齊平，只有顏色和細框
+  [[.12,.43],[-.13,.19]].forEach(([z,y])=>{
+    const [cx,cy]=toPx(z,y);
+    dx.fillStyle='#4a1c06';dx.beginPath();dx.arc(cx,cy,22,0,Math.PI*2);dx.fill();
+    dx.strokeStyle='#241003';dx.lineWidth=3;dx.stroke();
+    dx.fillStyle='#1e0c03';dx.beginPath();dx.arc(cx,cy,8,0,Math.PI*2);dx.fill();
+    dx.fillStyle='#000';dx.fillRect(cx-2,cy-7,4,14);                      // 鑰匙槽
+  });
+  // 左右兩個「UP」箭頭，同一高度
+  const upArrow=(x,y)=>{
+    dx.fillStyle='#f3d3b6';dx.beginPath();dx.moveTo(x,y);dx.lineTo(x+14,y+20);dx.lineTo(x+5,y+20);dx.lineTo(x+5,y+58);dx.lineTo(x-5,y+58);dx.lineTo(x-5,y+20);dx.lineTo(x-14,y+20);dx.closePath();dx.fill();
+    dx.font='bold 17px sans-serif';dx.textAlign='center';dx.textBaseline='top';dx.fillText('UP',x,y+63);
+  };
+  upArrow(44,32); upArrow(256,32);
+  const doorTex=new THREE.CanvasTexture(dc);doorTex.anisotropy=4;
   return {
     shellAll: shellB.geometry(), solid: solidLo, solidHi, details: detailB.geometry(), doorTrim: doorB.geometry(),
     doorMat: new THREE.MeshStandardMaterial({map:doorTex,transparent:true,opacity:.78,roughness:.28,depthWrite:false}),
@@ -2329,6 +2383,12 @@ function updateWaferProgress(f) {
 }
 function stepMachinePort(p, dt) {
   const f = p.foup; if (!f || p.owner.down) return;
+  // 人工清貨沒有未完成任務可供判斷，須另外等放貨車的捲揚回原點。
+  if (p.manualReleaseVehicle) {
+    if (p.manualReleaseVehicle.hoist >= 0.005) return;
+    p.manualReleaseVehicle = null;
+    if (f.state === 'docking') p.processStage = 'MOVIN 前移對接';
+  }
   // 天車放貨後先完成吊升、交握與防墜收尾，台面才可前移。
   if (p.e84 || f.unreported || (f.state==='docking' && jobs.some(j=>j.to===p || j.from===p))) return;
   const before = [p.dock, f.doorOpen, f.waferCount];
@@ -2402,7 +2462,6 @@ const VISOR_OUT = 0.12;  // 頂部防撞板往前後凸出多少
 const VISOR_H = 0.055;   // 頂部防撞板厚度（薄板）
 const VISOR_TOP = -0.16; // 頂部防撞板頂面（車子最頂部）
 const BODY_TOP = -0.24, BODY_BOT = -1.66;
-const VPIO = { y: BODY_TOP - 0.1, z: -0.58 };   // 天車端 E84 PIO 收發窗（車頂、靠機台那一側，在車身外側一點點）
 const BOX_H = 0.33, BOX_Y = -0.535;   // 捲揚盒高度與中心（盒底 -0.70，吊帶從盒底出來）
 const BELT_XY = 0.22;   // 吊帶離中心的距離（前後、左右）
 // 三條吊帶（[前後, 左右]）：一側兩條（前後各一）、另一側一條（置中），三點吊掛比較穩、不會晃
@@ -2490,7 +2549,20 @@ const VG = (() => {
   clawB.add(new THREE.BoxGeometry(0.24, 0.01, 0.032), 0x8d969e, null, 0, 0.021, -0.020);       // 爪部：往內伸到 flange 下面
   clawB.add(new THREE.BoxGeometry(0.08, 0.006, 0.03), 0x59616a, null, 0, 0.0705, 0.004);       // 上端滑塊（貼著凹槽頂，接導軌）
   const clawGeo = clawB.geometry();
+  // 車尾反光片：白色稜鏡反光材質（蜂巢紋），兩片小擋板從頂部防撞板底下垂下來
+  const rc = document.createElement('canvas'); rc.width = 128; rc.height = 128;
+  const rx = rc.getContext('2d');
+  rx.fillStyle = '#eceee9'; rx.fillRect(0, 0, 128, 128);
+  for (let r = 0; r < 12; r++) for (let c = 0; c < 12; c++) {                     // 稜鏡反光片的蜂巢紋
+    const x = 5 + c * 11 + (r % 2) * 5.5, y = 5 + r * 11;
+    rx.strokeStyle = 'rgba(150,156,160,.55)'; rx.lineWidth = 1;
+    rx.beginPath(); for (let i = 0; i <= 6; i++) { const a = Math.PI / 3 * i + Math.PI / 6; rx.lineTo(x + 5 * Math.cos(a), y + 5 * Math.sin(a)); } rx.stroke();
+  }
+  const reflTex = new THREE.CanvasTexture(rc); reflTex.wrapS = reflTex.wrapT = THREE.RepeatWrapping;
+  const reflMat = new THREE.MeshStandardMaterial({ map: reflTex, roughness: 0.3, metalness: 0.05, emissive: 0x3a3a38, polygonOffset: true, polygonOffsetFactor: -2 });
+  const flapGeo = new THREE.BoxGeometry(0.006, 0.17, 0.1);
   return {
+    reflMat, flapGeo,
     patMat, patGeo, trimGeo, trimMat: mat(0x26282d, { roughness: 0.7 }),
     clawGeo, clawMat: vcMat({ metalness: 0.5, roughness: 0.4 }),
     endPanel, capGeo, visorGeo, visorLedGeo, visorMat: mat(0xdfe3e6, { roughness: 0.45, metalness: 0.15 }), guardGeo,
@@ -2503,7 +2575,7 @@ const VG = (() => {
   };
 })();
 // ---------- 天車外形：使用者和同事做的 3D 模型（js/vehicle_model.js，由 OHT.glb 轉出）----------
-//   body：車體（前後外殼、頂蓋）；shift：側移＋捲揚單元（跟著側移動）；grip：夾爪（跟著捲揚上下，原點在夾爪底面）
+//   shift：側移＋捲揚單元（跟著側移動）；grip：夾爪（跟著捲揚上下，原點在夾爪底面）
 //   near 近看用、far 遠看用（簡化）。每個三角形一個顏色，用頂點色畫，所以一個部件只要一次 draw call
 // 夾爪模組底部往內挖一個凹槽：FOUP 被夾起來時，頂部 flange 和兩片 C 型爪都在凹槽裡
 //   模型底面是 y≈0 的一片方形（x -0.316～0.323、z ±0.316，兩個三角形），裡面的零件從 y 0.08 以上才開始，
@@ -2550,7 +2622,7 @@ const MODEL = (() => {
     g.computeVertexNormals(); return g;
   };
   const M = OHT_MODEL.meta, out = { meta: M, near: {}, far: {} };
-  for (const k of ['body', 'shift', 'grip', 'sensor']) { out.near[k] = geo(OHT_MODEL.near[k], k === 'grip'); out.far[k] = geo(OHT_MODEL.far[k]); }
+  for (const k of ['shift', 'grip', 'sensor']) { out.near[k] = geo(OHT_MODEL.near[k], k === 'grip'); out.far[k] = geo(OHT_MODEL.far[k]); }
   out.mat = vcMat({ roughness: 0.5, metalness: 0.15 });
   // 前後狀態燈：貼在前後外殼頂部下緣的一條燈帶
   out.ledGeo = new THREE.BoxGeometry(0.012, 0.035, 0.62);
@@ -2594,6 +2666,14 @@ function createVehicle(seg, d) {
   const plateGeo = new THREE.PlaneGeometry(0.34, 0.19);
   const pf = add(new THREE.Mesh(plateGeo, plateMat), OX + 0.006, -0.65, 0); pf.rotation.y = Math.PI / 2;
   const pr = add(new THREE.Mesh(plateGeo, plateMat), -OX - 0.006, -0.65, 0); pr.rotation.y = -Math.PI / 2;
+  // 車尾反光（照現場照片）：
+  //   兩片小擋板從頂部防撞板底下垂下來，從上往下看排成 V 字（尖端靠車身、開口朝車尾），在車尾正中間
+  const flapTop = VISOR_TOP - VISOR_H;
+  const VX = -OX - 0.02, VZ = 0, VA = Math.PI / 4, VGAP = 0.06;                // V 字尖端位置、每片和車尾面的夾角、尖端兩片分開的距離
+  [-1, 1].forEach(s => {                                                          // 兩片各往左右後方斜出去，尖端不相連
+    const f = add(new THREE.Mesh(VG.flapGeo, VG.reflMat), VX - Math.sin(VA) * 0.05, flapTop - 0.085, VZ + s * (VGAP / 2 + Math.cos(VA) * 0.05));
+    f.rotation.y = -s * VA; f.castShadow = true;
+  });
   add(box(1.12, 0.05, 0.92, VG.gray), 0, -0.265, 0);                       // 側移固定節（吊在車頂下）
   const body = cap;
 
@@ -2641,18 +2721,14 @@ function createVehicle(seg, d) {
     });
   });
 
-  // E84 光通訊器（PIO）天車端：裝在車頂、靠機台那一側的邊緣，收發窗朝下對著機台頂部那一顆；停在 Port 上方時正好對準
-  const pioMat = new THREE.MeshStandardMaterial({ color: 0x0b1220, emissive: 0x000000, roughness: 0.4 });
-  add(box(0.1, 0.06, 0.1, VG.gray), PIO_X, VPIO.y + 0.036, VPIO.z);
-  add(box(0.06, 0.03, 0.06, VG.gray), PIO_X, VPIO.y + 0.05, -0.52);            // 固定座（接到車身側面）
-  add(box(0.05, 0.012, 0.05, pioMat), PIO_X, VPIO.y, VPIO.z);
+  // E84 光通訊器（PIO）天車端裝在夾爪單元裡面，外面看不到，所以不畫
   const label = makeLabel(id, { scale: 0.62, w: 160, bg: '#' + accent.getHexString() + 'dd', fg: '#0b0f14' });
   scene.add(label); labels.push(label); label.visible = showLabels;   // 名牌不放在車子群組裡：遠看（簡化外形）時也看得到
   scene.add(g);
   const v = { id, seg, d, prevSeg: null, route: [], target: null, v: 0, state: 'idle', op: null, job: null, carry: null, timer: 0,
     hoist: 0, hv: 0, shift: 0, guard: 0, claw: 0, dist: 0,          // 機構狀態：捲揚深度、捲揚速度、側移量、防墜開度(0關1開)、夾爪(0開1合)
     group: g, bogies, shiftG, stages, drum, gripper, belts, fingers, guards, label,
-    topMat: capMat, ledMat, pioMat, color: '#' + accent.getHexString() };
+    topMat: capMat, ledMat, color: '#' + accent.getHexString() };
   [cap, ...pads, front, rear, housing, gm].forEach(m => pickables.push(m));
   if (xray) setXrayMat(capMat, true);
   setHiddenParts(v);
@@ -2660,7 +2736,7 @@ function createVehicle(seg, d) {
   vehicles.push(v); placeVehicle(v); return v;
 }
 // 走行部（在軌道裡）和捲揚鼓（在盒子裡）平常看不到，只在透視模式才畫，省效能
-function setHiddenParts(v) { v.bogies.forEach(b => b.visible = xray || !!v.lift); v.drum.visible = xray; }
+function setHiddenParts(v) { const d = !!v.lift && v.bogiesD; v.bogies.forEach(b => b.visible = !d && (xray || !!v.lift)); if (v.bogiesD) v.bogiesD.forEach(b => b.visible = !!d); v.drum.visible = xray; }
 function placeVehicle(v, detailed = true) {
   const pa = pathAhead(v, 0.6);
   const [x, z] = pointAlong(v, 0, pa), [x2, z2] = pointAlong(v, 0.05, pa);
@@ -2674,7 +2750,13 @@ function placeVehicle(v, detailed = true) {
   if (!detailed) return;                                             // 遠處只畫簡化外形，下面的細節不用算
   // 走行部：台車跟著自己所在位置的軌道方向轉，輪子依行走距離轉動
   const th = v.group.rotation.y, c = Math.cos(th), sn = Math.sin(th);
-  v.bogies.forEach(b => {
+  // 放到維修區地面的車：軌道上面是開的、人員直接看得到走行部，改用精細版（travel_detail.js，前面那組轉 180°、電控面朝內）
+  //   第一次用到才建、之後留著；升回軌道就換回簡化版
+  const useD = !!v.lift && typeof OHTTravelDetail !== 'undefined';
+  if (useD && !v.bogiesD) v.bogiesD = [.42, -.42].map(ox => { const b = OHTTravelDetail.create(ox, ox > 0 ? -1 : 1); b.traverse(o => { o.castShadow = true; }); v.group.add(b); return b; });
+  const TMv = useD ? OHTTravelDetail : OHTTravelModel, list = useD ? v.bogiesD : v.bogies;
+  if (useD) v.bogies.forEach(b => b.visible = false); else if (v.bogiesD) v.bogiesD.forEach(b => b.visible = false);
+  list.forEach(b => {
     b.visible=xray || !!v.lift; if(!b.visible)return;
     const ox = b.userData.ox, [bx, bz] = pointAlong(v, ox, pa), [bx2, bz2] = pointAlong(v, ox + 0.05, pa);
     const wx = bx - x, wz = bz - z;
@@ -2682,8 +2764,8 @@ function placeVehicle(v, detailed = true) {
     let rel = Math.atan2(-(bz2 - bz), bx2 - bx) - th;
     rel = ((rel + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
     b.rotation.y = rel;
-    OHTTravelModel.mountYaw(b, -rel);                                  // 回轉軸承以下（底座、連接座）固定在車身上，不跟著台車轉
-    OHTTravelModel.update(b,v,ox>0);
+    TMv.mountYaw(b, -rel);                                             // 回轉軸承以下（底座、連接座）固定在車身上，不跟著台車轉
+    TMv.update(b,v,ox>0);
   });
   v.stages.forEach(st => st.position.z = v.shift * st.userData.f);
   v.drum.rotation.x = v.hoist / DRUM_R;
@@ -2934,9 +3016,7 @@ function updateVehicle(v, dt) {
   if (v.fault || v.manual || v.estop) { v.v = 0; v.yielding = false; v.waitT = 0; return; }   // 異常中、手動模式：停在原地等人處理（alarms.js、hmi.js）
   if (v.state === 'grip' && v.op === 'pick' && v.job && v.job.foup.foreign) { raiseTransferFault(v, { tension: true, autoFail: true }); return; }   // FOUP 上有異物：夾爪頂到
   if (pendingTransferFault && pendingTransferFault.tension) { if (v.state === 'grip' && v.op === 'pick') { raiseTransferFault(v); return; } }
-  else if (pendingTransferFault && !pendingTransferFault.nearPort && (pendingTransferFault.clawUnknown ? v.state === 'release' && v.carry : v.state === 'grip' || v.state === 'release')) { raiseTransferFault(v); return; }
-  if (pendingTransferFault && pendingTransferFault.nearPort && v.state === 'lower' && v.carry) {   // 教學：在機台放貨、捲揚快到底時停住
-    const p = v.job && v.job.to; if (p && p.owner.type === 'machine' && hoistDepth(p) - v.hoist < 0.06) { raiseTransferFault(v); return; } }
+  else if (pendingTransferFault && (pendingTransferFault.clawUnknown ? v.state === 'release' && v.carry : v.state === 'grip' || v.state === 'release')) { raiseTransferFault(v); return; }
   const st = v.state;
   if (st === 'idle' || st === 'toPick' || st === 'toDrop' || st === 'toMaint') {
     if (st === 'idle') {
@@ -3071,8 +3151,9 @@ function stepTransfer(v, dt) {
       if (shiftMove(v, port.lat, dt)) v.state = 'lower';
       break;
     case 'lower':
-      if (pendingCurtain && (port.owner.type === 'machine' || port.owner.type === 'ntb') && v.hoist < 0.05) { raiseCurtain(v); return; }
-      if (pendingHoMid && port.owner.type === 'machine' && v.hoist > 0.3) { hoMidCut(v); return; }   // 教學：下一台開始下降的車碰到光閘遮斷
+      // 教學：排在下一台的光閘遮斷／HO 中斷，在下降途中的某個深度發生（有一半機會在放貨快到底、貨離機台很近時）
+      if (pendingCurtain && (port.owner.type === 'machine' || port.owner.type === 'ntb') && v.hoist >= cutDepth(v, port, pendingCurtain)) { raiseCurtain(v); return; }
+      if (pendingHoMid && port.owner.type === 'machine' && v.hoist >= cutDepth(v, port, pendingHoMid)) { hoMidCut(v); return; }
       if (hoistMove(v, hoistDepth(port), dt)) { v.state = v.op === 'pick' ? 'grip' : 'release'; v.timer = CLAW_TIME; }
       break;
     case 'grip':
@@ -3265,7 +3346,6 @@ function dispatch() {
   const idle = vehicles.filter(v => v.state === 'idle' && !v.maintReq && !v.fault && !v.offline && !v.manual && commOk(v));   // 通訊中斷的車收不到指令   // 下線的車不派任務   // 排隊等維修的車不派任務
   const order = jobs.filter(j => !j.vehicle).sort((a, b) => b.pri - a.pri || a.created - b.created);   // 特急 → 急件 → 一般，同級先來先派
   if (DISPATCH_MODE === 'auto') return autoAssign(idle, order);
-  if (hostDown) return;                                      // 派車系統當機：中央派車停止（alarms.js）
   for (const job of order) {
     if (!idle.length) break;
     let best = null, bd = Infinity;
@@ -3331,7 +3411,7 @@ function insertHotLot() {
 ;
 
 // ===== alarms.js =====
-// alarms.js — 異常事件（教學用）：天車故障停車、取放貨異常、機台／Load Port 當機、軌道區段封鎖
+// alarms.js — 異常事件（教學用）：天車故障停車、取放貨異常
 //
 // 每個異常都有：警報代碼、發生了什麼、會造成什麼影響、現場一般怎麼處理（給新人看的說明），
 // 以及「復歸」按鈕。可以手動觸發，也可以開「隨機自動發生」。
@@ -3346,88 +3426,57 @@ const ALARM_INFO = {
     { code: 'E-101', title: '天車走行馬達過載',
       what: '天車的走行馬達電流超過上限，控制器為了保護馬達自動停車。',
       impact: '軌道是單線的，後面的天車沒辦法超車，只能在後面排隊。塞車會一路往上游擴散，可能把匯流點堵住，連 Bay 裡的車都出不來。這台車手上的搬運任務也會延遲。',
-      steps: ['在監控畫面（MCS）確認警報代碼與天車位置', '通知值班的 AMHS 工程師／維修人員', '必要時把這一段軌道設為封鎖，讓其他天車改道', '維修人員到現場（走維修走道或用高空作業車）檢查馬達、輪子', '排除後在控制器復歸，確認天車自我檢查正常', '解除封鎖，觀察後面排隊的車是否消化'] },
+      steps: ['在監控畫面（MCS）確認警報代碼與天車位置，通知值班的 AMHS 工程師／維修人員', '必要時把這一段軌道設為封鎖，讓其他天車改道', '維修人員到現場：警報清除（天車切手動），檢查馬達、輪子', '走行「伺服 On」', '選有／無貨賦歸，夾爪切到對應極限（無貨開極限、有貨閉極限）', '歸原點，原點成功後切上線', '解除封鎖，觀察後面排隊的車是否消化'] },
     { code: 'E-102', title: '定位條碼讀取失敗',
       what: '天車讀不到軌道上的定位條碼（位置標記），不確定自己的位置，為了安全停車。',
       impact: '跟所有「天車停在軌道上」的異常一樣：後面的車全部排隊，塞車往上游擴散。',
-      steps: ['確認警報位置與天車編號', '檢查該處軌道的條碼標籤是否髒污、刮傷或脫落', '檢查天車的讀碼器鏡頭', '清潔或更換後復歸，讓天車重新定位', '觀察天車是否能正常行走到下一個條碼'] },
+      steps: ['確認警報位置與天車編號', '檢查該處軌道的條碼標籤（髒污、刮傷、脫落）和天車的讀碼器鏡頭，清潔或更換', '警報清除（天車切手動）', '走行「前進」寸動，讓讀碼器重新讀到條碼', '選有／無貨賦歸，夾爪切到對應極限（無貨開極限、有貨閉極限）', '歸原點，原點成功後切上線'] },
     { code: 'E-103', title: '前方障礙物感測持續觸發',
       what: '車頭的障礙物感測器一直偵測到前方有東西（可能是掉落物、維修人員，或感測器髒污誤判），天車停下等待。',
       impact: '天車停在原地，後面的車排隊。如果真的有人或東西在軌道附近，這是保護安全的正確反應。',
-      steps: ['先確認前方軌道有沒有人員、工具或掉落物', '確認是誤判的話，清潔感測器鏡面', '確認安全後才能復歸', '同一位置常常發生的話，要回報檢查感測器或軌道周邊'] },
+      steps: ['先確認前方軌道有沒有人員、工具或掉落物；誤判的話清潔感測器鏡面', '確認安全後才警報清除（天車切手動）', '選有／無貨賦歸，夾爪切到對應極限（無貨開極限、有貨閉極限）', '歸原點，原點成功後切上線', '同一位置常常發生的話，要回報檢查感測器或軌道周邊'] },
     // 走到一半（還沒到機台）就停下來的異常：車上有貨的話，貨留在車上，有貨賦歸後繼續送
     { code: 'E-106', title: '走行輪異常',
       what: '走行輪的轉速／扭力回饋不正常（輪子磨損、打滑，或卡到軌道上的異物），天車為了安全停車。',
       impact: '天車停在軌道上，後面的車全部排隊、塞車往上游擴散；車上的貨也送不出去。',
-      steps: ['警報清除（天車切手動）', '檢查走行輪：磨損、異物卡住、軌道面有沒有油污或掉落物', '確認輪子可以轉動後，寸動確認走得動', '歸原點，原點成功後切上線（車上有貨就有貨賦歸，繼續送）'] },
+      steps: ['警報清除（天車切手動）', '檢查走行輪：磨損、異物卡住、軌道面有沒有油污或掉落物', '確認輪子可以轉動後，寸動確認走得動', '選有／無貨賦歸，夾爪切到對應極限（無貨開極限、有貨閉極限）', '歸原點，原點成功後切上線（有貨賦歸的話切上線後繼續送）'] },
     { code: 'E-107', title: '開蓋檢知觸發',
       what: '天車外殼或維修蓋的開蓋感測器觸發（蓋子沒蓋好、鎖扣鬆脫，或被碰開），天車停車。',
       impact: '天車停在軌道上，後面的車排隊。蓋子沒蓋好時內部機構外露，不能繼續跑。',
-      steps: ['警報清除（天車切手動）', '確認外殼／維修蓋蓋好、鎖扣扣好，開蓋檢知燈熄滅', '歸原點，原點成功後切上線'] },
+      steps: ['警報清除（天車切手動）', '確認外殼／維修蓋蓋好、鎖扣扣好，開蓋檢知燈熄滅', '選有／無貨賦歸，夾爪切到對應極限（無貨開極限、有貨閉極限）', '歸原點，原點成功後切上線'] },
     { code: 'E-108', title: '碰撞感測器觸發',
       what: '天車前後的碰撞感測器（保險桿）被壓到：可能碰到前車、軌道上的東西，或感測器本身鬆脫誤動作。天車立刻停車。',
       impact: '天車停在軌道上，後面的車排隊。如果真的撞到東西，要先確認天車和貨有沒有受損。',
-      steps: ['警報清除（天車切手動）', '檢查碰撞感測器（保險桿）有沒有被撞到、變形，讓它復位；確認前方沒有東西', '確認天車和車上的貨沒有受損', '歸原點，原點成功後切上線'] },
+      steps: ['警報清除（天車切手動）', '檢查碰撞感測器（保險桿）有沒有被撞到、變形，讓它復位；確認前方沒有東西', '車上有貨一定要清貨（無貨賦歸，貨交製造部確認），夾爪切到開極限', '歸原點，原點成功後切上線'] },
     { code: 'E-109', title: '天車無法賦歸（斷線／伺服無法切換）',
       what: '天車跟系統斷線，或伺服沒辦法切 On／Off，操作介面上的按鈕都沒有反應，沒辦法照一般步驟賦歸。',
       impact: '天車停在原地（可能在軌道上，也可能在 Port 上方），後面的車排隊。',
-      steps: ['天車斷電重啟（等控制器重新開機、連線）', '警報清除（天車切手動）', '依貨物狀況選有貨或無貨賦歸', '歸原點，原點成功後切上線'] },
+      steps: ['天車斷電重啟（等控制器重新開機、連線）', '警報清除（天車切手動）', '選有／無貨賦歸，夾爪切到對應極限（無貨開極限、有貨閉極限）', '捲揚、側移回原點', '歸原點，原點成功後切上線'] },
   ],
   transfer: [
     { code: 'E-201', title: '夾爪夾取失敗',
       what: '夾爪降到 FOUP 上方後，感測器沒有確認夾到 FOUP 頂部的 flange（可能 FOUP 放歪、flange 變形或有異物）。天車停在原地，吊帶還放著。',
       impact: '天車停在這個 Port 上方不能走，後面的天車都過不去；這個 Port 也暫時不能上下貨。',
-      steps: ['確認警報的天車與 Port 位置', '不要直接用手拉 FOUP 或吊帶', '由工程師以手動模式把夾爪收回', '檢查 FOUP 擺放位置、flange 有沒有變形', '把 FOUP 重新放正後復歸，天車重新執行取貨'] },
+      steps: ['確認警報的天車與 Port 位置；不要直接用手拉 FOUP 或吊帶', '警報清除（天車切手動）', '檢查 FOUP 擺放位置、flange 有沒有變形，必要時把 FOUP 放正', '選賦歸方式：有貨賦歸（夾起來帶走，夾爪閉極限）或無貨賦歸（不夾貨，夾爪開極限）', '捲揚、側移回原點', '歸原點，原點成功後切上線（天車重新執行取貨）'] },
     { code: 'E-202', title: '放貨在席感測／E84 交握異常',
       what: '放下 FOUP 後，Load Port 的在席感測沒有回報「放好了」，或是天車和機台之間的 E84 交握逾時。E84 是天車和 Load Port 互相確認「可以放／放好了」的訊號交握標準（SEMI E84）。',
       impact: '天車停在 Port 上方等確認，後面的車排隊；FOUP 狀態不確定，不能直接開始加工。',
-      steps: ['確認 FOUP 是否正確坐在定位銷上', '檢查 Load Port 的在席感測器', '檢查 E84 訊號或光通訊器是否正常', '確認 FOUP 狀態正確後復歸'] },
+      steps: ['確認 FOUP 是否正確坐在定位銷上，檢查 Load Port 的在席感測器、E84 訊號或光通訊器', '警報清除（天車切手動）', '選賦歸方式：清貨放到機台上或推車（無貨賦歸），或貨留在夾爪上（有貨賦歸），夾爪切到對應極限', '捲揚、側移回原點', '歸原點，原點成功後切上線'] },
     { code: 'E-203', title: '捲揚吊帶異常',
       what: '升降時吊帶張力或長度異常（打滑、纏繞），天車停止升降。',
       impact: '天車停在 Port 上方、吊帶放在半空中，後面的車排隊。',
-      steps: ['不可以強行升降', '通知維修人員檢查吊帶與捲揚鼓', '吊帶有損傷的話要更換', '復歸後先試升降一次，確認正常'] },
+      steps: ['不可以強行升降；通知維修人員檢查吊帶與捲揚鼓，有損傷要更換', '警報清除（天車切手動）', '捲揚「伺服 On」', '選有／無貨賦歸，夾爪切到對應極限（無貨開極限、有貨閉極限）', '捲揚、側移回原點（順便確認升降正常）', '歸原點，原點成功後切上線'] },
   ],
-  machine: [
-    { code: 'M-301', title: '機台當機',
-      what: '機台本身發生異常停機（製程、硬體或軟體問題），Load Port 不能上下貨。',
-      impact: '機台上的 FOUP 出不去；本來要送來這台機台的 FOUP 要改送別台機台或先放 STB 暫存（改派）；派車系統要避開這台機台。',
-      steps: ['CIM：確認是設備（機台）的問題 → 通知設備工程師到現場處理', '設備工程師：處理機台異常、賦歸 Load Port（CIM 不賦歸機台）', '機台停機期間，派車系統避開這台機台；路上的任務改派到其他機台或 STB', '如果有天車正在這台機台上下貨被中斷（E-204），CIM 只賦歸天車，不用等機台修好', '設備工程師修好、確認後，機台恢復，派車系統才會再派貨過來'], owner: '設備工程師' },
-    { code: 'M-302', title: 'Load Port 門開關異常',
-      what: 'Load Port 開關 FOUP 門的機構異常，這台機台的 Port 暫時不能用。',
-      impact: '跟機台當機一樣：要送來的貨要改派，機台上的 FOUP 卡住出不去。',
-      steps: ['CIM：確認是 Load Port（設備）的問題 → 通知設備工程師到現場處理', '設備工程師：檢查 Load Port 開門機構與感測器、賦歸 Load Port', '這個 Port 暫停收送貨，路上的任務改派', '如果有天車正在這個 Port 上下貨被中斷（E-204），CIM 只賦歸天車', '設備工程師修好後恢復'], owner: '設備工程師' },
-  ],
-  track: [
-    { code: 'T-401', title: 'Bay 軌道維修封鎖',
-      what: '這條 Bay 的軌道要做保養或維修，暫時封鎖，天車不能進去。',
-      impact: 'Bay 裡的機台和 STB 暫時送不進去也拿不出來；要送進這條 Bay 的任務會改派；已經在 Bay 裡的天車開出來後就不能再進去。',
-      steps: ['事先公告維修時段', '在系統把這段軌道設為封鎖，等 Bay 裡的天車都開出來', '確認區段內沒有天車才開始作業，現場掛警示', '作業完成、確認軌道上沒有遺留工具後解除封鎖'] },
-    { code: 'T-402', title: '區塊連接線封鎖',
-      what: '兩個區塊之間的一條連接線暫時封鎖（維修或異常）。',
-      impact: '要跨區的天車會自動改走別條連接線繞路，路程變長、搬運時間增加，其他連接線的車流也會變多。',
-      steps: ['在系統把連接線設為封鎖，派車系統自動改用其他路線', '觀察其他連接線和匯流點有沒有塞車', '作業完成、確認後解除封鎖，路線恢復'] },
-  ],
-  ap: [
-    { code: 'N-501', title: '無線 AP 斷線（有線網路中斷）',
-      what: '天花板上一台無線 AP 和控制系統之間的有線網路斷了（交換器、網路線或光纖異常）。AP 本身可能還亮著，但訊號送不回控制系統。',
-      impact: '原本連這台 AP 的天車會自動漫遊到隔壁的 AP，大多數車不受影響；只有隔壁 AP 也收不到的角落，天車會「通訊中斷」：手上的指令照做，但收不到新指令，做完了也回報不出去，MCS 不知道 FOUP 已經放好，所以那個 FOUP 的下一站也會延遲。',
-      steps: ['在監控畫面確認是哪一台 AP、影響範圍內有幾台車', '通知 IT／網路人員檢查交換器與網路線', '觀察範圍內的天車有沒有成功漫遊到其他 AP', '修復後確認 AP 重新上線、通訊中斷的車有恢復並補回報'] },
-    { code: 'N-502', title: '無線 AP 故障（電源／硬體）',
-      what: '一台 AP 斷電或硬體故障，完全沒有訊號。',
-      impact: '跟有線網路中斷一樣：附近的車漫遊到隔壁 AP；AP 規劃時讓相鄰 AP 的範圍互相重疊，就是為了這種時候還能接手。重疊不夠的地方就會有通訊死角。',
-      steps: ['確認 AP 的電源和指示燈', '通知 IT 更換 AP 或檢查供電（PoE）', '更換後確認訊號範圍和漫遊正常'] },
-  ],
+  // 機台／Load Port 當機是設備工程師的事，不屬於 CIM 的範圍，所以不做成異常
+  // 無線 AP／閘道器斷線是 IT 網路的事，也不屬於 CIM 的範圍，不做成異常
+  // 軌道區段封鎖、派車系統當機也不做成異常
 };
-ALARM_INFO.host = [{ code: 'S-601', title: '派車控制系統（OCS）當機',
-  what: '負責把搬運任務指定給天車的派車控制系統當機了（伺服器、程式或網路異常）。MCS 還會產生搬運任務，但沒有人把任務派給天車。',
-  impact: '「中央派車」模式：完全停止派車，空車停著等、待搬運的 FOUP 越積越多，恢復後要一段時間才消化得完。「天車自主接任務」模式：天車互相協調、自己接任務，影響很小。已經在搬的貨都會照常送完。',
-  steps: ['通知系統人員確認 OCS 伺服器和程式狀態', '必要時切換備援主機', '恢復後觀察待派車任務是否慢慢消化'] }];
-const ALARM_TYPE_NAME = { vehicle: '天車故障停車', transfer: '取放貨異常', machine: '機台／Load Port 當機', track: '軌道區段封鎖', ap: '無線 AP 斷線', host: '派車系統當機' };
+const ALARM_TYPE_NAME = { vehicle: '天車故障停車', transfer: '取放貨異常' };
 // ---------- 換手失敗（山形上下手）----------
 const E105_INFO = { code: 'E-105', title: '換手失敗（山形上下手）',
   what: '天車在分岔點前要切換導引輪（轉彎切下手、直行切上手），但換手動作沒有完成（機構卡住、感測器沒偵測到到位）。',
   impact: '天車停在分岔點前，後面的車排隊。前、後走行輪在彎道內時不能換手、不能歸原點、也不能切上線。',
-  steps: ['確認天車不在彎道內（操作介面會顯示前車／後車有沒有入彎）', '警報清除（天車切手動）', '手動切換到需要的手（上手／下手）', '歸原點 → 原點成功後切上線'] };
+  steps: ['確認天車不在彎道內（操作介面會顯示前車／後車有沒有入彎）', '警報清除（天車切手動）', '手動切換到需要的手（上手／下手）', '選有／無貨賦歸，夾爪切到對應極限（無貨開極限、有貨閉極限）', '歸原點，原點成功後切上線'] };
 function raiseHandFail(v, need, opts) {
   if (!v) { pendingHandFail = true; log('下一台要在分岔點換手的天車，換手會失敗'); return null; }
   handInit(v);
@@ -3440,9 +3489,9 @@ const E205_INFO = { code: 'E-205', title: '夾爪狀態不明（開、閉極限�
   what: '放貨時夾爪動作到一半停住，開極限、閉極限兩個感測器都沒亮，天車不知道夾爪現在是開還是閉，FOUP 有沒有夾牢也不確定。',
   impact: '天車停在 Port 上方，吊帶放著，後面的車排隊。夾爪狀態不明時貨不能留在車上，一定要清貨。',
   steps: ['警報清除（天車切手動）', '人員扶住 FOUP，把貨清到推車或機台上', '夾爪切到開極限', '捲揚、側移回原點', '歸原點，原點成功後切上線'] };
-// 教學觸發：下一台「放貨」的天車夾爪狀態不明／下一台在機台下降快到底的天車停住（貨離機台很近）／下一台故障的車無法復歸
+// 教學觸發：下一台「放貨」的天車夾爪狀態不明／下一台故障的車無法復歸
+//   「貨離機台很近時停住」不是一種異常，是光閘遮斷、HO 中斷發生在放貨快到底時的情況（見 cutDepth）
 function raiseClawUnknown() { pendingTransferFault = { clawUnknown: true, autoFail: true }; log('下一台放貨的天車，夾爪會停在半途（狀態不明）'); return null; }
-function raiseNearPort() { pendingTransferFault = { nearPort: true, autoFail: true }; log('下一台在機台放貨的天車，捲揚會在快到底時停住'); return null; }
 function raiseNoRecover() { return raiseVehicleFault(null, { noRecover: true, autoFail: true }); }
 // ---------- 光閘遮斷／機台異常：E84 的 HO_AVBL 掉下來，取放貨中斷 ----------
 // ---------- 現場常見的三種取放貨失敗 ----------
@@ -3452,7 +3501,7 @@ function raiseNoRecover() { return raiseVehicleFault(null, { noRecover: true, au
 const E206_INFO = { code: 'E-206', title: '捲揚皮帶張力異常（夾爪夾歪／FOUP 上有異物）',
   what: '天車下降夾貨時，夾爪沒有對正 FOUP 頂部的 flange（夾歪），或是 FOUP 上面放了東西（產線人員順手放的手機、原子筆等），夾爪頂到、捲揚皮帶張力突然變大，天車立刻停止捲揚。',
   impact: '天車停在 Port 上方、吊帶放在半空中，夾爪可能卡在 FOUP 上；後面的車排隊。異物沒拿掉之前，重試一樣會失敗。',
-  steps: ['警報清除（天車切手動）', '到 Port 旁檢查 FOUP 上方：拿掉異物（手機、筆等），確認 FOUP 擺正', '夾爪切到開極限', '捲揚、側移回原點', '歸原點，原點成功後切上線（天車重新取貨）'] };
+  steps: ['警報清除（天車切手動）', '到 Port 旁檢查 FOUP 上方：拿掉異物（手機、筆等），確認 FOUP 擺正', '選有／無貨賦歸，夾爪切到對應極限（無貨開極限、有貨閉極限）', '捲揚、側移回原點', '歸原點，原點成功後切上線（天車重新取貨）'] };
 // 教學觸發
 function raiseHoDrop() {                                              // 交握前：下一台要到機台 Load Port 取放貨的天車，那個 Port 的 HO_AVBL 斷 40 秒
   const cand = vehicles.filter(v => !v.fault && !v.manual && v.job && (v.state === 'toPick' || v.state === 'toDrop')).map(v => [v, v.state === 'toPick' ? v.job.from : v.job.to]).filter(([, p]) => p.owner.type === 'machine' && hoAvbl(p));
@@ -3488,14 +3537,21 @@ function raiseCantRecover() { const v = pickA(vehicles.filter(x => !x.fault && !
 function raiseGripTilt() { pendingTransferFault = { tension: true, autoFail: true }; log('下一台夾貨的天車，夾爪會夾歪（捲揚皮帶張力異常）'); return null; }
 function raiseHoMid() {                                               // 取放中：正在機台 Load Port 下降／夾放的天車，HO_AVBL 突然中斷 20 秒 → E-204 卡在那邊
   const v = pickA(vehicles.filter(x => !x.fault && ['lower', 'grip', 'release'].includes(x.state) && transferPort(x) && transferPort(x).owner.type === 'machine'));
-  if (!v) { pendingHoMid = true; log('下一台在機台 Load Port 開始下降的天車，HO_AVBL 會在取放中途中斷'); return null; }
+  if (!v) { pendingHoMid = cutPlan(); log('下一台在機台 Load Port 開始下降的天車，HO_AVBL 會在取放中途中斷'); return null; }
   return hoMidCut(v);
 }
 let pendingHoMid = false;
+// 光閘遮斷／HO 中斷「排在下一台」時，在下降途中哪裡發生：一半機會在放貨快到底時（貨離機台很近），其他在半途隨機位置
+const cutPlan = () => ({ near: rndA() < 0.5, frac: 0.2 + rndA() * 0.6 });
+function cutDepth(v, port, plan) {
+  const full = hoistDepth(port);
+  return plan.near && v.carry ? full - 0.04 : full * plan.frac;
+}
+const nearPortNow = (v, port) => !!v.carry && !!port && hoistDepth(port) - v.hoist < 0.08 && v.hoist > 0.3;
 function hoMidCut(v) { pendingHoMid = false; const p = transferPort(v); p.hoOff = simTime + 20; log(`⚡ ${p.name} 取放到一半 HO_AVBL 訊號中斷`); return e204(v, p, 'HO 訊號中斷'); }
 const E204_INFO = { code: 'E-204', title: '取放貨中斷：HO_AVBL OFF（光閘遮斷／機台異常）',
   what: '天車在機台 Load Port 取放貨時，機台送來的 E84 訊號 HO_AVBL（可以交握）突然變 OFF。常見原因：Load Port 前面的光閘被擋到（人員、手推車、工具伸進去），或是機台本身異常。',
-  impact: '天車立刻停止捲揚動作，吊帶和夾爪停在半空中，這次取放貨失敗；後面的車在 Bay 裡排隊。機台端也會跳警報。',
+  impact: '天車立刻停止捲揚動作，吊帶和夾爪停在半空中，這次取放貨失敗；後面的車在 Bay 裡排隊。機台端也會跳警報。如果剛好是放貨快到底時停住，貨會離機台很近：可以手動捲揚下降把貨放到機台上（無貨賦歸），現場確認後也可以有貨賦歸。',
   steps: ['確認原因：光閘區域有沒有人員、物品擋住，或是機台故障', '機台／Load Port 故障是設備問題：通知設備工程師到現場，Load Port 由設備工程師賦歸', 'CIM 不用等 HO 恢復，直接賦歸天車：警報清除 → 選有／無貨賦歸 → 捲揚、側移回原點 → 歸原點 → 切上線', '切上線後天車重新做 E84 交握；HO 還沒恢復就逾時，貨回原儲位'] };
 let pendingCurtain = false;
 const transferPort = v => v.job ? (v.op === 'pick' ? v.job.from : v.job.to) : null;
@@ -3504,7 +3560,7 @@ const hoAvbl = p => !!p && (p.owner.type === 'machine' || p.owner.type === 'ntb'
 function raiseCurtain(v, opts = {}) {
   if (!v) {
     v = pickA(vehicles.filter(x => !x.fault && ['lower', 'grip', 'release'].includes(x.state) && transferPort(x) && transferPort(x).owner.type === 'machine'));
-    if (!v) { pendingCurtain = opts.pending || true; log('下一台在機台 Load Port 開始下降的天車，光閘會被擋到'); return null; }
+    if (!v) { pendingCurtain = cutPlan(); log('下一台在機台 Load Port 開始下降的天車，光閘會被擋到'); return null; }
   }
   pendingCurtain = false;
   const port = transferPort(v);
@@ -3514,7 +3570,9 @@ function raiseCurtain(v, opts = {}) {
   return e204(v, port, '光閘遮斷', opts);
 }
 function e204(v, port, why, opts = {}) {
-  const a = raiseAlarm('transfer', E204_INFO, v, `天車 ${v.id} @ ${port.name}（${why}）`, opts);
+  const near = nearPortNow(v, port);
+  const a = raiseAlarm('transfer', E204_INFO, v, `天車 ${v.id} @ ${port.name}（${why}${near ? '，停住時貨離機台很近' : ''}）`, opts);
+  if (near) a.nearPort = true;
   v.fault = a; a.port = port; return a;
 }
 // 光閘的紅色光束（被擋到時閃）
@@ -3533,31 +3591,11 @@ function curtainTick(t) {
     fx.m.emissiveIntensity = Math.sin(t * 12) > 0 ? 2.2 : 0.2;
   }
 }
-// 派車控制系統當機（中央派車停止；自主接任務不受影響）
-let hostDown = null;
-const OCS_TARGET = { name: 'OCS', x: 0, z: 0 };
-function raiseHostDown(_, opts) {
-  if (hostDown) return null;
-  const a = raiseAlarm('host', ALARM_INFO.host[0], OCS_TARGET, '派車控制系統（中控室）', opts);
-  hostDown = a; return a;
-}
-
 // ---------- 標記 ----------
 function alarmMarker(text) {
   const sp = makeLabel(text, { bg: 'rgba(185,28,28,.95)', fg: '#fff', scale: 1.3, w: 300 });
   sp.renderOrder = 10; sp.material.depthTest = false; scene.add(sp); return sp;
 }
-// 封鎖區段：沿軌道每 3 公尺一支紅白警示柱
-const barrierGeo = new THREE.BoxGeometry(0.15, 0.9, 0.9), barrierMat = mat(0xdc2626, { emissive: 0x7f1d1d, emissiveIntensity: 0.6 });
-function barrierGroup(seg) {
-  const g = new THREE.Group();
-  for (let d = 0.5; d < seg.len; d += 3) {
-    const f = frameAt(seg, d), b = new THREE.Mesh(barrierGeo, barrierMat);
-    b.position.set(f.x, H - 0.55, f.z); b.rotation.y = f.th; g.add(b);
-  }
-  scene.add(g); return g;
-}
-
 // ---------- 發生異常 ----------
 const pickInfo = type => pickA(ALARM_INFO[type]);
 function raiseAlarm(type, info, target, label, opts = {}) {
@@ -3593,97 +3631,14 @@ function raiseTransferFault(v, opts) {
   pendingTransferFault = false;
   const port = v.job ? (v.op === 'pick' ? v.job.from : v.job.to) : null;
   opts = opts || {};
-  const info = opts.tension ? E206_INFO : opts.clawUnknown ? E205_INFO : opts.nearPort ? ALARM_INFO.transfer[2] : pickInfo('transfer');
+  const info = opts.tension ? E206_INFO : opts.clawUnknown ? E205_INFO : pickInfo('transfer');
   const a = raiseAlarm('transfer', info, v, `天車 ${v.id} @ ${port ? port.name : v.seg.name}`, opts);
   if (opts.clawUnknown) { a.clawUnknown = true; v.claw = 0.5; }
   if (opts.tension) { v.claw = 0.45; const f = v.job && v.job.foup; if (f && f.foreign) a.foreignObj = f; }   // 夾歪：夾爪卡在半開
   v.fault = a; return a;
 }
-function raiseMachineDown(m, opts) {
-  m = m || pickA(machines.filter(x => !x.down && !x.seg.blocked));
-  if (!m) return null;
-  const a = raiseAlarm('machine', pickInfo('machine'), m, `機台 ${m.name}`, opts);
-  m.down = a;
-  if (opts.auto) { a.autoClearAt = null; notifyEngineer(a, 150 + rndA() * 150); }   // 自動異常：當作已經通知設備工程師
-  // 機台異常 → HO_AVBL OFF：正在這台機台的 Load Port 上取放貨的天車也跟著中斷
-  for (const v of vehicles) if (!v.fault && ['lower', 'grip', 'release', 'raise'].includes(v.state) && transferPort(v) && transferPort(v).owner === m) e204(v, transferPort(v), '機台異常');
-  reassignJobs(a, q => q.owner === m);
-  return a;
-}
-// 設備（機台／Load Port）問題：CIM 通知設備工程師到現場，由設備工程師修機台、賦歸 Load Port
-function notifyEngineer(a, after) {
-  if (a.notified != null) return;
-  a.notified = simTime; a.fixAt = simTime + (after != null ? after : 600 + rndA() * 900);
-  log(`📞 已通知設備工程師到 ${a.target.name} 處理（${a.info.title}）`);
-  if (typeof renderAlarms === 'function') renderAlarms();
-}
-const e204Of = m => alarms.filter(x => x.info === E204_INFO && x.port && x.port.owner === m);
-function raiseTrackBlock(seg, opts) {
-  // 可以封鎖的區段：Bay（裡面的機台、儲格暫時不能用）、區塊連接線（跨區要繞路）
-  if (!seg) {
-    const cand = [...bays.map(b => b.seg), ...links.map(l => l.seg)].filter(s => !s.blocked && !s.maint && !vehicles.some(v => v.fault && v.seg === s));
-    seg = rndA() < 0.5 ? pickA(cand.filter(s => s.kind === 'link')) : pickA(cand.filter(s => s.kind === 'bay'));
-  }
-  if (!seg) return null;
-  const info = seg.kind === 'bay' ? ALARM_INFO.track[0] : ALARM_INFO.track[1];
-  const a = raiseAlarm('track', info, seg, seg.name, opts);
-  seg.blocked = a; a.barrier = barrierGroup(seg);
-  computeRoutes();
-  replanAll(a);
-  reassignJobs(a, q => q.seg === seg);
-  return a;
-}
-
-// 機台當機／區段封鎖時，處理受影響的搬運任務
-//   ・要「送去」受影響 Port、還沒放下的：改送最近的可用 STB（改派）
-//   ・要「從」受影響 Port 取貨、還沒開始夾的：取消，天車回到閒置
-//   ・天車已經在那個 Port 上方取放中的：讓它做完
+// 天車在 Port 上方取放中的狀態
 const TRANSFERRING = ['e84', 'e84end', 'guardOpen', 'shiftOut', 'lower', 'grip', 'release', 'raise', 'shiftIn', 'guardClose'];
-function busyAt(v, port) { return v && TRANSFERRING.includes(v.state) && ((v.op === 'pick' && v.job.from === port) || (v.op === 'drop' && v.job.to === port)); }
-function reassignJobs(a, hit) {
-  for (const job of jobs.slice()) {
-    const v = job.vehicle;
-    if (hit(job.to) && !busyAt(v, job.to)) {
-      const free = ports.filter(q => q.owner.type === 'stb' && !q.foup && !q.reserved && usable(q));
-      const nd = nearest(job.from, free);
-      if (nd) {
-        job.to.reserved = false; nd.reserved = true; job.to = nd; a.rerouted++;
-        if (v && v.state === 'toDrop') setTarget(v, nd);
-        log(`↪ 改派 ${job.foup.id} → ${nd.name}`);
-      }
-    }
-    if (hit(job.from) && !job.pickedAt && !busyAt(v, job.from)) {
-      job.to.reserved = false; job.foup.job = null; jobs.splice(jobs.indexOf(job), 1); a.canceled++;
-      if (v) { v.job = null; v.state = 'idle'; v.route = []; v.target = null; v.op = null; }
-      log(`✕ 取消 ${job.foup.id} 的取貨（${job.from.name} 不能用）`);
-    }
-  }
-}
-// 路線改變後：所有有目的地的天車重新規劃路線；到不了取貨點的任務取消、到不了放貨點的改派
-function replanAll(a) {
-  for (const v of vehicles) {
-    if (v.state === 'toMaint' && !v.fault && !setTarget(v, v.lifter)) {   // 到不了維修區：先回去排隊
-      v.state = 'idle'; v.route = []; v.target = null; v.lifter.busy = null; v.lifter = null; maintQueue.unshift(v);
-      continue;
-    }
-    if (!v.job || v.fault) continue;
-    if (v.state === 'toPick') {
-      const old = v.route.slice();
-      if (!setTarget(v, v.job.from)) {
-        const job = v.job; job.to.reserved = false; job.foup.job = null; jobs.splice(jobs.indexOf(job), 1);
-        v.job = null; v.state = 'idle'; v.route = []; v.target = null; if (a) a.canceled++;
-      } else if (a && old.some(s => s.blocked)) a.rerouted++;
-    } else if (v.state === 'toDrop') {
-      const old = v.route.slice();
-      if (!setTarget(v, v.job.to)) {
-        const free = ports.filter(q => q.owner.type === 'stb' && !q.foup && !q.reserved && usable(q));
-        const nd = free.find(q => planRoute(v, q.seg, q.d).dist < Infinity);
-        if (nd) { v.job.to.reserved = false; nd.reserved = true; v.job.to = nd; setTarget(v, nd); if (a) a.rerouted++; }
-      } else if (a && old.some(s => s.blocked)) a.rerouted++;
-    }
-  }
-}
-
 // ---------- 復歸 ----------
 function clearAlarm(a) {
   const i = alarms.indexOf(a); if (i < 0) return;
@@ -3694,10 +3649,6 @@ function clearAlarm(a) {
     const v = a.target; v.fault = null; v.estop = false;
     if (v.servo) Object.keys(v.servo).forEach(k => v.servo[k] = true);   // 直接按「復歸」（沒走操作介面）：伺服一起恢復
   }
-  if (a.type === 'machine') a.target.down = null;
-  if (a.type === 'ap') a.target.down = null;
-  if (a.type === 'host') hostDown = null;
-  if (a.type === 'track') { a.target.blocked = null; scene.remove(a.barrier); computeRoutes(); replanAll(null); }
   log(`✔ 復歸 ${a.info.code} ${a.label}（處理 ${fmtDur(simTime - a.start)}）`);
   if (openAlarm === a) closeAlarmCard();
 }
@@ -3705,11 +3656,7 @@ const fmtDur = t => { t = Math.max(0, Math.floor(t)); return `${Math.floor(t / 6
 
 // ---------- 每幀：標記位置、自動發生／自動復歸 ----------
 function alarmPos(a) {
-  if (a.type === 'vehicle' || a.type === 'transfer') { const p = a.target.group.position; return [p.x, H + 2.2, p.z]; }
-  if (a.type === 'machine') return [a.target.x, 5.2, a.target.z];
-  if (a.type === 'ap') return [a.target.x, 11.3, a.target.z];
-  if (a.type === 'host') return [0, 14, 0];
-  const [x, z] = a.target.at(a.target.len / 2); return [x, H + 2.2, z];
+  const p = a.target.group.position; return [p.x, H + 2.2, p.z];   // 只剩天車相關的異常
 }
 function alarmTick(simDt) {
   for (const a of alarms) { const [x, y, z] = alarmPos(a); a.marker.position.set(x, y, z); }
@@ -3720,7 +3667,6 @@ function alarmTick(simDt) {
     if (a.autoRec.ok) { log(`🔄 ${a.target.id} 自動復歸成功（${a.info.code}），繼續運行`); a.autoRecovered = true; a.autoRec = null; clearAlarm(a); }
     else { a.autoRec = null; a.autoRecFailed = true; hmiHistory(a.target, 'Warning', '0762', '自動復歸失敗（教學）', a.id); log(`✋ ${a.target.id} 自動復歸失敗（${a.info.code}），需要人員到現場復歸`); }
   }
-  for (const a of alarms.slice()) if (a.type === 'machine' && a.fixAt && simTime >= a.fixAt) { log(`🛠 設備工程師修好 ${a.target.name}，Load Port 已賦歸`); clearAlarm(a); }
   for (const a of alarms.slice()) if (a.autoClearAt && simTime >= a.autoClearAt) {
     if (a.type === 'vehicle' && rndA() < 0.4) sendToMaint(a);     // 約四成的天車故障要送維修區
     else clearAlarm(a);
@@ -3729,34 +3675,18 @@ function alarmTick(simDt) {
     autoAlarmT -= simDt;
     if (autoAlarmT <= 0) {
       autoAlarmT = 120 + rndA() * 120;
-      const t = pickA(['vehicle', 'transfer', 'machine', 'track', 'ap']);
-      ({ vehicle: raiseVehicleFault, transfer: raiseTransferFault, machine: raiseMachineDown, track: raiseTrackBlock, ap: raiseApDown })[t](null, { auto: true });
+      (rndA() < 0.5 ? raiseVehicleFault : raiseTransferFault)(null, { auto: true });
     }
   }
 }
 
 // ---------- 影響（即時計算，顯示在說明卡上）----------
 function alarmImpact(a) {
-  if (a.type === 'vehicle' || a.type === 'transfer') {
-    const v = a.target;
-    // 後面被擋住的車：沿自己前方 40 公尺內會碰到故障車、而且停住的
-    const queued = vehicles.filter(u => u !== v && u.v < 0.05 && MOVING.includes(u.state) &&
-      pathAhead(u, 40).some(e => e.seg === v.seg && e.off + v.d > 0)).length;
-    return [`後面排隊停住的天車：${queued} 台`, v.job ? `延遲中的搬運任務：${v.job.foup.id}（${v.job.from.name} → ${v.job.to.name}）` : '這台天車沒有搬運任務'];
-  }
-  if (a.type === 'ap') return apImpact(a);
-  if (a.type === 'host') {
-    const waiting = jobs.filter(j => !j.vehicle).length;
-    return DISPATCH_MODE === 'auto' ? ['現在是「天車自主接任務」：天車互相協調繼續接任務，派車不受影響', `等待派車的任務：${waiting} 筆`]
-      : ['現在是「中央派車」：派車完全停止，空車停著等', `等待派車的任務：${waiting} 筆（越積越多）`, '可以到「系統功能」把派車方式切成「天車自主接任務」比較看看'];
-  }
-  if (a.type === 'machine') {
-    const stuck = a.target.ports.filter(p => p.foup).length;
-    return [`卡在機台上的 FOUP：${stuck} 個`, `改派到 STB 的任務：${a.rerouted} 筆`, `取消的取貨任務：${a.canceled} 筆`];
-  }
-  const seg = a.target, inside = vehicles.filter(v => v.seg === seg).length, affected = ports.filter(p => p.seg === seg).length;
-  return [seg.kind === 'bay' ? `暫時不能用的 Port／儲格：${affected} 個` : '跨區的天車改走其他連接線', `區段內還沒開出來的天車：${inside} 台`,
-    `改走其他路線的天車：${a.rerouted} 台`, `改派／取消的任務：${a.rerouted + a.canceled} 筆`];
+  const v = a.target;
+  // 後面被擋住的車：沿自己前方 40 公尺內會碰到故障車、而且停住的
+  const queued = vehicles.filter(u => u !== v && u.v < 0.05 && MOVING.includes(u.state) &&
+    pathAhead(u, 40).some(e => e.seg === v.seg && e.off + v.d > 0)).length;
+  return [`後面排隊停住的天車：${queued} 台`, v.job ? `延遲中的搬運任務：${v.job.foup.id}（${v.job.from.name} → ${v.job.to.name}）` : '這台天車沒有搬運任務'];
 }
 
 // ---------- 介面：警報列表、說明卡 ----------
@@ -3764,44 +3694,44 @@ let openAlarm = null;
 function renderAlarms() {
   const el = document.getElementById('alarmList'), ban = document.getElementById('alarmBanner');
   if (!el) return;
-  el.innerHTML = alarms.length ? alarms.map(a => `<div class="alarm" data-id="${a.id}">
+  // 只有警報內容變了才重建 DOM；否則只更新經過時間，避免按鈕被換掉造成滑鼠移上去時閃爍
+  const html = alarms.length ? alarms.map(a => `<div class="alarm" data-id="${a.id}">
       <div><b>⚠ ${a.info.code}</b> ${a.info.title}${a.auto ? ' <span class="mut">（自動）</span>' : ''}</div>
-      <div class="mut">${a.label} · 已經 ${fmtDur(simTime - a.start)}${a.autoClearAt ? ` · ${fmtDur(a.autoClearAt - simTime)} 後自動復歸` : ''}</div>
-      <div class="btns"><button data-act="info">說明</button><button data-act="view">查看位置</button>${a.type === 'machine' ? (a.notified != null ? `<span class="mut">設備工程師處理中・約 ${fmtDur(Math.max(0, a.fixAt - simTime))}</span>` : '<button data-act="notify" class="ok">通知設備工程師</button>') : '<button data-act="clear" class="ok">復歸</button>'}</div>
+      <div class="mut">${a.label} · 已經 <span class="aDur"></span></div>
+      <div class="btns"><button data-act="info">說明</button><button data-act="view">查看位置</button><button data-act="clear" class="ok">復歸</button></div>
     </div>`).join('') : '<div class="mut">目前沒有異常</div>';
+  if (el._html !== html) { el.innerHTML = html; el._html = html; }
+  el.querySelectorAll('.aDur').forEach((s, i) => { const a = alarms[i];
+    s.textContent = fmtDur(simTime - a.start) + (a.autoClearAt ? ` · ${fmtDur(a.autoClearAt - simTime)} 後自動復歸` : ''); });
   ban.style.display = alarms.length ? 'block' : 'none';
   ban.textContent = `⚠ 目前 ${alarms.length} 件異常 — 點這裡看說明`;
   if (openAlarm) renderAlarmCard(); else if (maintCardOpen) renderMaintCard();
 }
 function focusAlarm(a) {
-  if (a.type === 'vehicle' || a.type === 'transfer') { setFollow(a.target); return; }
-  setFollow(null);
-  if (a.type === 'ap') setShowComm(true);                              // AP 斷線：順便打開無線網路顯示
-  const [x, , z] = alarmPos(a);
-  controls.target.set(x, 2, z); camera.position.set(x - 12, 24, z + 26);
+  setFollow(a.target);
 }
 function renderAlarmCard() {
   const a = openAlarm, c = document.getElementById('alarmCard');
-  c.innerHTML = `<div class="hd"><span>⚠ ${a.info.code}　${a.info.title}</span><button id="acClose">✕</button></div>
-    <div class="mut">${ALARM_TYPE_NAME[a.type]} · ${a.label} · 已經 ${fmtDur(simTime - a.start)}</div>
-    ${a.autoRec ? `<div class="arec run">🔄 自動復歸中…（天車自己重試，約 ${Math.ceil(a.autoRec.t)} 秒）</div>` : a.autoRecFailed ? '<div class="arec fail">✋ 自動復歸失敗：需要人員到現場，用天車操作介面「警報清除」後手動復歸</div>' : ''}
-    ${a.info.owner ? `<div class="arec own">負責：${a.info.owner}（CIM 不賦歸機台，只要通知設備工程師）${a.notified != null ? `<br>📞 已通知，設備工程師處理中・約 ${fmtDur(Math.max(0, a.fixAt - simTime))} 後修好` : ''}</div>` : ''}
-    ${a.type === 'machine' && e204Of(a.target).length ? `<div class="arec fail">這台機台故障時有天車正在上下貨，卡在 Port 上方（E-204），要由 CIM 賦歸：${e204Of(a.target).map(x => `<button class="e204go" data-id="${x.id}">天車 ${x.target.id}</button>`).join(' ')}</div>` : ''}
-    ${a.info === E204_INFO && a.port && a.port.owner.down ? `<div class="arec fail">機台 ${a.port.owner.name} 故障中：Load Port 等設備工程師處理，CIM 直接賦歸天車，不用等 HO 恢復</div>` : ''}
+  const html = `<div class="hd"><span>⚠ ${a.info.code}　${a.info.title}</span><button id="acClose">✕</button></div>
+    <div class="mut">${ALARM_TYPE_NAME[a.type]} · ${a.label} · 已經 <span id="acDur"></span></div>
+    ${a.autoRec ? `<div class="arec run">🔄 自動復歸中…（天車自己重試，約 <span id="acRec"></span> 秒）</div>` : a.autoRecFailed ? '<div class="arec fail">✋ 自動復歸失敗：需要人員到現場，用天車操作介面「警報清除」後手動復歸</div>' : ''}
     <h4>發生了什麼</h4><p>${a.info.what}</p>
     <h4>會造成什麼影響</h4><p>${a.info.impact}</p>
     <ul class="impact">${alarmImpact(a).map(t => `<li>${t}</li>`).join('')}</ul>
     <h4>現場一般怎麼處理</h4><ol>${a.info.steps.map(t => `<li>${t}</li>`).join('')}</ol>
     <p class="mut">以上是一般 AMHS 的通用做法，實際處理以各廠 SOP 為準。</p>
-    <div class="btns"><button id="acView">查看位置</button>${a.type === 'vehicle' || a.type === 'transfer' ? '<button id="acHmi" class="hmiBtn">開操作介面（現場排除）</button>' : ''}${a.type === 'vehicle' ? '<button id="acMaint">送維修區</button>' : ''}${a.type === 'machine' ? (a.notified != null ? '<button id="acClear">（模擬）設備工程師修好了</button>' : '<button id="acNotify" class="ok">📞 通知設備工程師</button>') : '<button id="acClear" class="ok">處理完成，復歸</button>'}</div>
+    <div class="btns"><button id="acView">查看位置</button>${a.type === 'vehicle' || a.type === 'transfer' ? '<button id="acHmi" class="hmiBtn">開操作介面（現場排除）</button>' : ''}${a.type === 'vehicle' ? '<button id="acMaint">送維修區</button>' : ''}<button id="acClear" class="ok">處理完成，復歸</button></div>
     ${a.type === 'vehicle' ? '<p class="mut">「復歸」＝現場排除後直接重新上線；「送維修區」＝復歸後開到車輛維修區，用捲揚機放到地面檢修。</p>' : ''}`;
   c.style.display = 'block';
+  const upd = () => { document.getElementById('acDur').textContent = fmtDur(simTime - a.start);
+    const r = document.getElementById('acRec'); if (r && a.autoRec) r.textContent = Math.ceil(a.autoRec.t); };
+  const key = a.id + '|' + html;   // 同一張卡同樣內容：只更新時間，不重建按鈕（alarmCard 也給其他卡片用，所以要確認 #acDur 還在）
+  if (c._akey === key && c.querySelector('#acDur')) { upd(); return; }
+  c.innerHTML = html; c._akey = key; upd();
   document.getElementById('acClose').onclick = closeAlarmCard;
   document.getElementById('acView').onclick = () => focusAlarm(a);
   if (a.type === 'vehicle' || a.type === 'transfer') document.getElementById('acHmi').onclick = () => { const v = a.target; closeAlarmCard(); setFollow(v); openHmi(v, 'main'); };
-  const ac = document.getElementById('acClear'); if (ac) ac.onclick = () => { if (a.type === 'machine') log(`🛠 設備工程師修好 ${a.target.name}，Load Port 已賦歸`); clearAlarm(a); };
-  const an = document.getElementById('acNotify'); if (an) an.onclick = () => { notifyEngineer(a); renderAlarmCard(); };
-  c.querySelectorAll('.e204go').forEach(b => b.onclick = () => { const x = alarms.find(y => y.id === +b.dataset.id); if (x) openAlarmCard(x); });
+  document.getElementById('acClear').onclick = () => clearAlarm(a);
   if (a.type === 'vehicle') document.getElementById('acMaint').onclick = () => { const v = a.target; sendToMaint(a); openMaintCard(); focusMaint(LIFTERS.slice().sort((p, q) => planRoute(v, p.seg, p.d).dist - planRoute(v, q.seg, q.d).dist)[0]); };
 }
 function openAlarmCard(a) { maintCardOpen = false; openAlarm = a; renderAlarmCard(); }
@@ -3823,51 +3753,107 @@ function buildLifter(LI) {
   const f = frameAt(LI.seg, LI.d);
   const g = new THREE.Group(); g.position.set(f.x, 0, f.z); g.rotation.y = f.th; scene.add(g);
   // 區域座標：x ＝ 沿軌道方向，z ＝ 軌道左右
+  // 照現場照片：被放下來的那段軌道兩端各有一塊吊板，吊板正面左右各三顆凸輪滾輪（cam follower）夾著垂直導軌；
+  //   吊板兩側各一條白色齒形皮帶（timing belt）往上拉到頂上的皮帶輪，馬達在頂上帶動兩端的皮帶輪
   const b = makeBatch();
-  const PX = 1.8, PZ = 1.05, TOP = H + 0.8, YEL = 0xf2c230, DARK = 0x2f3740;
-  const post = new THREE.BoxGeometry(0.16, TOP, 0.16);
-  [[PX, PZ], [PX, -PZ], [-PX, PZ], [-PX, -PZ]].forEach(([x, z]) => b.add(post, YEL, g, x, TOP / 2, z));
-  const beamX = new THREE.BoxGeometry(2 * PX + 0.16, 0.18, 0.16), beamZ = new THREE.BoxGeometry(0.16, 0.18, 2 * PZ + 0.16);
-  [PZ, -PZ].forEach(z => b.add(beamX, YEL, g, 0, TOP, z));
-  [PX, -PX, 0.9, -0.9].forEach(x => b.add(beamZ, YEL, g, x, TOP, 0));
-  // 頂上：馬達＋減速機，兩根捲筒軸（鏈條從捲筒放下來）
-  b.add(new THREE.BoxGeometry(0.6, 0.42, 0.5), 0x3a4652, g, 0, TOP + 0.3, 0);
-  b.add(new THREE.BoxGeometry(0.34, 0.3, 0.34), 0x1f2937, g, 0.45, TOP + 0.25, 0);
-  const shaft = new THREE.CylinderGeometry(0.11, 0.11, 2.0, 24).rotateZ(Math.PI / 2);
-  [0.62, -0.62].forEach(z => b.add(shaft, 0x6b7280, g, 0, TOP + 0.2, z));
-  // 地面：只有黃黑斑馬紋警示區（現場沒有圍籬、工作桌、地面平台）
-  const FX = 2.3, FZ = 1.55;
-  // 工具櫃、零件架（擺在 Bay 中間的走道上）
-  b.add(new THREE.BoxGeometry(0.6, 1.1, 0.5), 0xc0392b, g, 1.55, 0.55, 2.55);        // 紅色工具櫃
-  b.add(new THREE.BoxGeometry(1.2, 1.8, 0.45), 0x6b7682, g, -1.9, 0.9, 2.65);        // 零件架
-  [0.45, 0.95, 1.45].forEach(y => b.add(new THREE.BoxGeometry(1.18, 0.04, 0.44), 0x9aa5b1, g, -1.9, y, 2.65));
-  b.add(new THREE.BoxGeometry(0.35, 0.25, 0.3), 0x2563eb, g, -2.1, 1.6, 2.65);       // 備品盒
-  b.add(new THREE.BoxGeometry(0.35, 0.25, 0.3), 0x16a34a, g, -1.65, 1.1, 2.65);
+  const TOP = H + 0.8, ALU = 0xc5ccd2, DARK = 0x2f3740;
+  // 照片的比例：吊板寬度跟軌道差不多（稍微寬一點），高度約寬度的 1/3；滾輪集中在吊板中間，左右各三顆排成 V 字，
+  //   夾著中間那兩條垂直導軌；皮帶在吊板左右最外側
+  const PX = LIFT_HALF - 0.02, PW = 0.72, PH = 0.25;                        // 吊板位置（活動軌道兩端）、寬、高
+  const GX = PX + 0.03, GZ = 0.092;                                         // 垂直導軌：在滾輪那一面，軌道中心左右各一條
+  const BZ = PW / 2 - 0.03;                                                 // 皮帶的 z
+  // 導軌從天花板往下吊到軌道上方（地面沒有柱子）：活動軌道在上面時，吊板上的滾輪夾著導軌定位
+  const CEIL = 10.5, G0 = H + 0.36, gl = CEIL - G0;
+  const guide = new THREE.BoxGeometry(0.03, gl, 0.018);
+  [[GX, GZ], [GX, -GZ], [-GX, GZ], [-GX, -GZ]].forEach(([x, z]) => {
+    b.add(guide, 0x9aa4ad, g, x, G0 + gl / 2, z);
+    b.add(new THREE.BoxGeometry(0.03, gl, 0.05), ALU, g, x + Math.sign(x) * 0.03, G0 + gl / 2, z);         // 導軌背後的鋁擠型
+    b.add(new THREE.BoxGeometry(0.05, 0.03, 0.06), 0x6b7682, g, x, G0 + 0.015, z);                          // 導軌下端的擋塊
+    b.add(new THREE.BoxGeometry(0.14, 0.03, 0.12), 0x6b7682, g, x, CEIL - 0.015, z);                        // 天花板吊座
+  });
+  // 頂上：兩端各一根橫樑跨過軌道、兩根縱樑；皮帶輪＋傳動軸；中間一顆馬達＋減速機
+  const beamZ = new THREE.BoxGeometry(0.1, 0.12, PW + 0.1), beamX = new THREE.BoxGeometry(2 * GX + 0.2, 0.1, 0.08);
+  [GX + 0.06, -GX - 0.06].forEach(x => b.add(beamZ, ALU, g, x, TOP, 0));
+  [PW / 2, -PW / 2].forEach(z => b.add(beamX, ALU, g, 0, TOP + 0.02, z));
+  const pulley = new THREE.CylinderGeometry(0.06, 0.06, 0.05, 24).rotateZ(Math.PI / 2);
+  const shaft = new THREE.CylinderGeometry(0.018, 0.018, 2 * BZ, 12).rotateX(Math.PI / 2);
+  [PX, -PX].forEach(x => {
+    [BZ - 0.06, -BZ + 0.06].forEach(z => b.add(pulley, 0xb8bec4, g, x, TOP - 0.12, z));
+    b.add(shaft, 0x6b7280, g, x, TOP - 0.12, 0);
+  });
+  b.add(new THREE.CylinderGeometry(0.02, 0.02, 2 * PX, 12).rotateZ(Math.PI / 2), 0x6b7280, g, 0, TOP + 0.16, 0);   // 兩端皮帶輪的連動軸
+  b.add(new THREE.BoxGeometry(0.5, 0.36, 0.42), 0x3a4652, g, 0, TOP + 0.28, 0);       // 減速機
+  b.add(new THREE.CylinderGeometry(0.13, 0.13, 0.36, 24).rotateZ(Math.PI / 2), 0x111827, g, 0.43, TOP + 0.28, 0);   // 黑色伺服馬達
+  // 交通錐（照現場：粉紅色、兩圈淺色反光帶，放在維修區旁邊）
+  const cone = new THREE.CylinderGeometry(0.035, 0.17, 0.7, 20), band = h => new THREE.CylinderGeometry(0.17 - 0.134 * h - 0.004, 0.17 - 0.134 * (h - 0.06) + 0.004, 0.042, 20);
+  [[GX + 0.7, 1.15], [-GX - 0.7, -1.15]].forEach(([x, z]) => {
+    b.add(new THREE.BoxGeometry(0.4, 0.035, 0.4), 0x2b2f36, g, x, 0.018, z);
+    b.add(cone, 0xf0567a, g, x, 0.385, z);
+    [0.45, 0.68].forEach(h => b.add(band(h), 0xf3e9ea, g, x, 0.035 + h * 0.7, z));
+  });
+  // 捲揚機的控制電箱：放在 Bay 中間走道上，正面朝走道（背對活動軌道）；人員在這裡操作升降
+  //   電箱自己一個群組（轉 180°），裡面的座標：正面在 -z
+  const cg = new THREE.Group(); cg.position.set(-0.9, 0, 2.3); cg.rotation.y = Math.PI; g.add(cg); g.updateMatrixWorld(true);
+  const KX = 0, KZ = 0, KW = 0.8, KH = 1.85, KD = 0.5, KF = KZ - KD / 2;   // KF＝正面的 z
+  b.add(new THREE.BoxGeometry(KW, 0.1, KD - 0.04), 0x2b2f36, cg, KX, 0.05, KZ);                      // 底座
+  b.add(new THREE.BoxGeometry(KW, KH, KD), 0xbfc6cc, cg, KX, 0.1 + KH / 2, KZ);                     // 箱體
+  b.add(new THREE.BoxGeometry(KW + 0.04, 0.04, KD + 0.04), 0xa9b1b8, cg, KX, 0.1 + KH + 0.02, KZ);  // 頂蓋
+  b.add(new THREE.BoxGeometry(0.008, KH - 0.12, 0.012), 0x8f989f, cg, KX, 0.1 + KH / 2, KF - 0.004); // 兩扇門中間的縫
+  [-1, 1].forEach(k => b.add(new THREE.BoxGeometry(0.025, 0.14, 0.03), 0x3a4048, cg, KX + k * 0.06, 0.95, KF - 0.015));   // 門把
+  b.add(new THREE.BoxGeometry(0.3, 0.2, 0.012), 0xdfe3e6, cg, KX - 0.2, 0.45, KF - 0.006);          // 下方散熱口
+  for (let i = 0; i < 5; i++) b.add(new THREE.BoxGeometry(0.26, 0.012, 0.014), 0x8f989f, cg, KX - 0.2, 0.38 + i * 0.035, KF - 0.01);
+  b.add(new THREE.BoxGeometry(0.36, 0.07, 0.012), 0xf3f4f6, cg, KX + 0.18, 1.82, KF - 0.006);       // 銘牌
+  // 正面：操作螢幕、按鈕（綠＝上升、黃＝下降、白＝重置）、紅色急停（黃色底座）
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.24, 0.02), new THREE.MeshStandardMaterial({ color: 0x0b1a26, emissive: 0x1d6fa5, emissiveIntensity: 0.6 }));
+  panel.position.set(KX - 0.16, 1.45, KF - 0.012); cg.add(panel);
+  const btnGeo = new THREE.CylinderGeometry(0.028, 0.028, 0.03, 16).rotateX(Math.PI / 2);
+  [[0x22c55e, 0.14, 1.52], [0xf59e0b, 0.24, 1.52], [0xe5e7eb, 0.14, 1.4], [0x3b82f6, 0.24, 1.4]].forEach(([c, dx, y]) => {
+    const m = new THREE.Mesh(btnGeo, new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.35 })); m.position.set(KX + dx, y, KF - 0.016); cg.add(m);
+  });
+  b.add(new THREE.CylinderGeometry(0.06, 0.06, 0.012, 24).rotateX(Math.PI / 2), 0xfacc15, cg, KX + 0.19, 1.2, KF - 0.006);   // 急停底座
+  const estop = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 0.05, 24).rotateX(Math.PI / 2), mat(0xdc2626, { roughness: 0.35 }));
+  estop.position.set(KX + 0.19, 1.2, KF - 0.035); cg.add(estop);
+  [-0.06, 0.06].forEach((dx, i) => {                                                               // 電源燈、運轉燈
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.02, 14).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: i ? 0x22c55e : 0xffffff, emissive: i ? 0x22c55e : 0xffffff, emissiveIntensity: 0.8 }));
+    m.position.set(KX - 0.16 + dx, 1.65, KF - 0.01); cg.add(m);
+  });
+  const kLabel = makeLabel(`${LI.name} 控制箱`, { scale: 0.55, w: 280, bg: 'rgba(51,65,85,.9)' }); kLabel.position.set(KX, 0.1 + KH + 0.35, KZ); cg.add(kLabel); labels.push(kLabel);
   scene.add(b.build(vcMat({ metalness: 0.35, roughness: 0.55 })));
 
-  // 地上的斑馬紋（貼在平台四周）
-  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
-  const cx = cv.getContext('2d'); cx.fillStyle = '#facc15'; cx.fillRect(0, 0, 256, 64); cx.fillStyle = '#111827';
-  for (let i = -2; i < 12; i++) { cx.beginPath(); cx.moveTo(i * 32, 64); cx.lineTo(i * 32 + 16, 64); cx.lineTo(i * 32 + 48, 0); cx.lineTo(i * 32 + 32, 0); cx.fill(); }
-  const tex = new THREE.CanvasTexture(cv); tex.wrapS = THREE.RepeatWrapping; tex.repeat.set(3, 1);
-  const zebra = new THREE.Mesh(new THREE.PlaneGeometry(2 * FX, 2 * FZ), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 }));
-  zebra.rotation.x = -Math.PI / 2; zebra.position.y = 0.015; zebra.receiveShadow = true; g.add(zebra);
-
-  // 會動的部分：一小段軌道＋吊架（跟著天車一起升降），四條吊鏈
+  // 會動的部分：一小段軌道＋兩端吊板（跟著天車一起升降），四條齒形皮帶
   const carrier = new THREE.Group(); g.add(carrier);
   const L = 2 * LIFT_HALF + 0.04;
-  [[new THREE.BoxGeometry(L, 0.018, 0.62), 0.293, 0], [new THREE.BoxGeometry(L, 0.452, 0.023), 0.076, 0.2985], [new THREE.BoxGeometry(L, 0.452, 0.023), 0.076, -0.2985],   // 斷面跟 track.js 直軌一樣（縫 ±0.174）
+  // 斷面跟 track.js 直軌一樣（縫 ±0.174），但照現場：活動軌道上面是開的（沒有頂板），從上面直接看得到天車的走行機構
+  [[new THREE.BoxGeometry(L, 0.452, 0.023), 0.076, 0.2985], [new THREE.BoxGeometry(L, 0.452, 0.023), 0.076, -0.2985],
    [new THREE.BoxGeometry(L, 0.03, 0.113), -0.135, 0.2305], [new THREE.BoxGeometry(L, 0.03, 0.113), -0.135, -0.2305]]
     .forEach(([geo, y, z]) => { const m = new THREE.Mesh(geo, railMat); m.position.set(0, y, z); m.castShadow = true; carrier.add(m); });
-  const frameMat = mat(YEL, { metalness: 0.4 });
-  [0.9, -0.9].forEach(x => { const m = box(0.14, 0.12, 1.5, frameMat); m.position.set(x, 0.25, 0); carrier.add(m); });
-  const lon = box(L, 0.1, 0.1, frameMat); lon.position.set(0, 0.25, 0); carrier.add(lon);
-  [LIFT_HALF, -LIFT_HALF].forEach(x => { const m = box(0.05, 0.36, 0.7, mat(0x111827)); m.position.set(x, 0, 0); carrier.add(m); });   // 兩端的擋車板
-  const chainMat = mat(0x4b5563, { metalness: 0.8, roughness: 0.35 });
-  const chainGeo = new THREE.CylinderGeometry(0.025, 0.025, 1, 10);
-  const chains = [[0.9, 0.62], [0.9, -0.62], [-0.9, 0.62], [-0.9, -0.62]].map(([x, z]) => {
-    const m = new THREE.Mesh(chainGeo, chainMat); m.userData.x = x; m.userData.z = z; g.add(m); return m;
+  const plateMat = mat(0xdcdad0, { metalness: 0.25, roughness: 0.5 }), aluMat = mat(ALU, { metalness: 0.5, roughness: 0.4 }), steel = mat(0xb8bec4, { metalness: 0.75, roughness: 0.3 });
+  // 軌道頂部左右兩條鋁擠型邊框（沿整段），兩端各一根橫樑壓在軌道頂上；吊板直接鎖在這根橫樑上
+  [0.29, -0.29].forEach(z => { const m = box(2 * LIFT_HALF, 0.07, 0.07, aluMat); m.position.set(0, 0.337, z); carrier.add(m); });
+  const ENDY = 0.302 + 0.05;                                                        // 兩端橫樑中心（坐在軌道頂上，高 0.1）
+  [PX - 0.02, -PX + 0.02].forEach(x => { const m = box(0.1, 0.1, PW + 0.02, aluMat); m.position.set(x, ENDY, 0); carrier.add(m); });
+  const PY = ENDY + 0.05 + PH / 2;                                                  // 吊板中心高度（軌道中心為 0）：直接坐在兩端橫樑上
+  const roller = new THREE.CylinderGeometry(0.034, 0.034, 0.03, 24).rotateZ(Math.PI / 2), hole = new THREE.CylinderGeometry(0.012, 0.012, 0.032, 12).rotateZ(Math.PI / 2);
+  const holeMat = mat(0x2b2f36);
+  [PX, -PX].forEach(x => {
+    const s = Math.sign(x), p = box(0.03, PH, PW, plateMat); p.position.set(x, PY, 0); carrier.add(p);   // 吊板
+    // 正面左右各三顆凸輪滾輪：外上、內中、外下（V 字），中間夾著垂直導軌
+    [-1, 1].forEach(k => [[0.135, 0.07], [0.05, -0.015], [0.135, -0.07]].forEach(([dz, dy]) => {
+      const r = new THREE.Mesh(roller, steel); r.position.set(x + s * 0.03, PY + dy, k * dz); r.castShadow = true; carrier.add(r);
+      const h = new THREE.Mesh(hole, holeMat); h.position.set(x + s * 0.031, PY + dy, k * dz); carrier.add(h);
+    }));
   });
+  // 齒形皮帶：從吊板兩側往上到頂上的皮帶輪（長度每幀依吊板高度更新）；貼圖畫出齒
+  const tc = document.createElement('canvas'); tc.width = 16; tc.height = 64; const tx = tc.getContext('2d');
+  tx.fillStyle = '#efece3'; tx.fillRect(0, 0, 16, 64); tx.fillStyle = '#cfcabb'; for (let i = 0; i < 64; i += 8) tx.fillRect(0, i, 16, 3);
+  const beltTex = new THREE.CanvasTexture(tc); beltTex.wrapS = beltTex.wrapT = THREE.RepeatWrapping;
+  const beltMat = new THREE.MeshStandardMaterial({ map: beltTex, roughness: 0.6 });
+  const beltGeo = new THREE.BoxGeometry(0.05, 1, 0.012);
+  const chains = [];
+  [PX, -PX].forEach(x => [BZ, -BZ].forEach(z => {                                  // 吊板左右最外側，往上接到皮帶輪外緣
+    const m = new THREE.Mesh(beltGeo, beltMat.clone()); m.material.map = beltTex.clone(); m.material.map.needsUpdate = true;
+    m.userData.x = x; m.userData.z = z; g.add(m); chains.push(m);
+  }));
   // 頂上的旋轉警示燈：升降時閃
   const beaconMat = mat(0xf59e0b, { emissive: 0xf59e0b, emissiveIntensity: 0 });
   const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.22, 24), beaconMat); beacon.position.set(-0.45, TOP + 0.62, 0); g.add(beacon);
@@ -3884,8 +3870,11 @@ function updateMaintVisuals(t) {
   for (const L of LIFTERS) {
     const LF = L.vis, y = liftY(L.rail);
     LF.carrier.position.y = y;
-    const top = LF.TOP + 0.2, bot = y + 0.3;
-    for (const c of LF.chains) { c.position.set(c.userData.x, (top + bot) / 2, c.userData.z); c.scale.y = Math.max(0.01, top - bot); }
+    const top = LF.TOP - 0.12, bot = y + 0.652;                        // 皮帶：頂上皮帶輪 → 吊板上緣（0.302＋0.1＋吊板高 0.25）
+    for (const c of LF.chains) {
+      const len = Math.max(0.01, top - bot); c.position.set(c.userData.x, (top + bot) / 2, c.userData.z); c.scale.y = len;
+      c.material.map.repeat.set(1, len * 12); c.material.map.offset.y = -bot * 12;   // 齒的間距固定，皮帶動的時候齒跟著動
+    }
     const v = L.busy, moving = v && (v.state === 'maintLower' || v.state === 'maintRaise');
     LF.beaconMat.emissiveIntensity = moving ? (Math.sin(t * 10) > 0 ? 2 : 0.1) : (v && v.state === 'repair' ? 0.4 : 0);
     const txt = lifterText(L);
@@ -4004,7 +3993,7 @@ function renderMaintCard() {
   c.innerHTML = `<div class="hd"><span>🔧 車輛維修區・捲揚機（Lifter）</span><button id="acClose">✕</button></div>
     <div class="mut">${LIFTERS.map(L => `${L.name}（${L.bay.name}）：${lifterText(L)}`).join(' · ')} · 排隊 ${maintQueue.length} 台 · 已修好 ${maintDone} 台</div>
     <h4>這是什麼</h4><p>天車吊在天花板的軌道上，人員爬上去修既危險又不方便。所以會在一條專用的 Bay 設「車輛維修區」，
-    軌道上有一段是活動的：天車開到這段軌道上停好，捲揚機就把<b>天車連同這段軌道</b>一起用鏈條慢慢放到地面，人員站在地上就能檢修。</p>
+    軌道上有一段是活動的：天車開到這段軌道上停好，捲揚機就把<b>天車連同這段軌道</b>一起用齒形皮帶慢慢放到地面（兩端的吊板沿垂直導軌滑動），人員站在地上就能檢修。</p>
     <h4>流程</h4><ol><li>天車排進維修區（故障車、或是到了定期保養的時間）</li><li>手上有貨的先送完；還沒取到貨的任務取消，交給別台</li>
     <li>開到捲揚機上方停好 → 捲揚機下降（頂上黃燈閃）</li><li>地面維修／保養（倒數計時）</li><li>捲揚機上升，軌道接回去 → 天車重新上線</li></ol>
     <h4>要注意的地方</h4><ul class="impact"><li>全廠有 ${LIFTERS.length} 個維修區，每一台捲揚機一次只能修一台：軌道降下去時那段是斷的。排隊的車會被叫去離自己最近、空著的那一台</li>
@@ -4025,7 +4014,7 @@ function focusMaint(L = LIFTERS[0]) { const LF = L.vis; setFollow(null); control
 ;
 
 // ===== comm.js =====
-// comm.js — 天車和控制系統（OCS）之間的無線通訊：天花板上的固定 AP、天車邊開邊漫遊（換 AP）、AP 斷線
+// comm.js — 天車和控制系統（OCS）之間的無線通訊：天花板上的固定 AP、天車邊開邊漫遊（換 AP）
 //
 // 架構（一般 OHT 的做法）：AP 固定掛在天花板、用有線網路接回控制系統；天車不互相組 Mesh，
 // 而是一直連著附近的 AP，訊號變弱就切到比較近的另一台 AP（漫遊）。
@@ -4132,7 +4121,6 @@ function commTick(dt) {
     if (!b) { if (dCur <= AP_RANGE) continue; if (!v.noComm) lostComm(v, full ? 'full' : 'range'); continue; }   // 收不到 AP，或收得到但都滿了
     if (v.noComm) { if (bd <= AP_RANGE - 1.5) { v.ap = b; apLoad.set(b, loadOf(b) + 1); reconnect(v); } continue; }   // 訊號要夠好才算恢復（避免在邊界一直斷斷續續）
     if (b !== v.ap && (dCur > AP_RANGE || bd < dCur - ROAM_GAIN)) {               // 漫遊：換到比較近的 AP
-      if (v.ap && v.ap.down) { const a = alarms.find(x => x.target === v.ap); if (a) a.roamed = (a.roamed || 0) + 1; }
       if (v.ap) apLoad.set(v.ap, loadOf(v.ap) - 1); apLoad.set(b, loadOf(b) + 1);
       v.nextAp = b; v.ap = null; v.handover = HANDOVER_TIME;
     }
@@ -4141,7 +4129,6 @@ function commTick(dt) {
 function lostComm(v, why) {
   benchLost++; if (why === 'full') apFullCount++;
   v.noComm = true; v.ap = null; noCommMark(v, true);
-  const a = alarms.find(x => x.type === 'ap'); if (a) a.lost = (a.lost || 0) + 1;
   v.lostAt = simTime; v.lostLogged = false;
   if (COMM_MODE !== 'mesh') { v.lostLogged = true; log(`📶✕ ${v.id} 通訊中斷（${why === 'full' ? `附近的 AP 連線數都滿了，上限 ${AP_CAP} 台` : '附近沒有可用的 AP'}）${v.job ? '：手上的指令照做，但收不到新指令' : ''}`); }
 }
@@ -4230,7 +4217,6 @@ function meshTick(step) {
     const good = hop[i] > 0 && lat[i] <= LAT_MAX;
     if (good) {
       ok++; sum += hop[i]; mx = Math.max(mx, hop[i]); latSum += lat[i]; latMax = Math.max(latMax, lat[i]);
-      if (v.ap !== root[i] && v.ap && v.ap.down) { const a = alarms.find(x => x.target === v.ap); if (a) a.roamed = (a.roamed || 0) + 1; }
       v.ap = root[i]; v.lostT = 0; if (v.noComm) reconnect(v);
     } else {
       const why = hop[i] > 0 ? 'latency' : full[i] ? 'full' : 'range';
@@ -4246,7 +4232,6 @@ function meshTick(step) {
 }
 function setCommMode(m) {
   if (m === COMM_MODE) return;
-  for (const a of alarms.slice()) if (a.type === 'ap') clearAlarm(a);   // 換通訊方式：原本的 AP／閘道器異常先復歸
   COMM_MODE = m;
   vehicles.forEach(v => { v.ap = null; v.handover = 0; v.nextAp = null; v.lostT = 0; v.meshHops = -1; });
   if (m === 'ap') vehicles.forEach(v => { const [b] = bestAp(v); if (b) { v.ap = b; if (v.noComm) reconnect(v); } });
@@ -4309,34 +4294,7 @@ function updateCommVisuals(t) {
   commLines.geometry.attributes.position.needsUpdate = commLines.geometry.attributes.color.needsUpdate = true;
 }
 
-// ---------- 異常：AP 斷線 ----------
-function raiseApDown(ap, opts) {
-  if (!ap) {
-    // 挑一台有車連著的 AP（比較看得到影響）；Mesh 模式挑閘道器
-    const cand = (COMM_MODE === 'mesh' ? gws : aps).filter(a => !a.down);
-    const busy = cand.filter(a => vehicles.some(v => v.ap === a));
-    ap = pickA(busy.length ? busy : cand);
-  }
-  if (!ap) return null;
-  const a = raiseAlarm('ap', ap.mesh ? GW_INFO : pickInfo('ap'), ap, `${ap.id}（${ap.zone.name} 區天花板）`, opts);
-  ap.down = a; a.roamed = 0; a.lost = 0;
-  return a;
-}
-const GW_INFO = { code: 'N-503', title: 'Mesh 閘道器斷線',
-  what: '一台 Mesh 閘道器（天車網狀網路接回控制系統的出口）斷線了。',
-  impact: '原本經過它的天車會自動改走別條路：透過旁邊的天車一跳一跳轉送到其他閘道器（自我修復）。附近天車夠多就幾乎沒影響；車子少、離其他閘道器又遠的地方，天車會連不上而通訊中斷。',
-  steps: ['在監控畫面看哪些車改走其他閘道器、哪些車斷線', '通知 IT 檢查閘道器的網路和電源', '修好後確認天車重新經過這台閘道器連線'] };
-function apImpact(a) {
-  if (a.target.mesh) {
-    const lost = vehicles.filter(v => v.noComm);
-    return [`改走其他閘道器的天車：${a.roamed} 次`, `現在通訊中斷的天車：${lost.length} 台${lost.length ? `（${lost.map(v => v.id).join('、')}）` : ''}`,
-      `Mesh 平均 ${meshStat.avgHop.toFixed(1)} 跳、最多 ${meshStat.maxHop} 跳`, '天車越密，可以轉送的路越多；空車休息在軌道上也能幫忙轉送'];
-  }
-  const ap = a.target;
-  const lost = vehicles.filter(v => v.noComm), unrep = lost.reduce((s, v) => s + (v.unreported || 0), 0);
-  return [`漫遊到其他 AP 的天車：${a.roamed} 次`, `現在通訊中斷的天車：${lost.length} 台${lost.length ? `（${lost.map(v => v.id).join('、')}）` : ''}`,
-    `做完了、還沒回報的搬運：${unrep} 筆`, `這台 AP 範圍內的天車都會先試著連隔壁的 AP；隔壁也收不到的角落才會斷線`];
-}
+// AP／閘道器斷線是 IT 網路的範圍，不屬於 CIM，所以不做成異常
 
 ;
 
@@ -4347,7 +4305,8 @@ function apImpact(a) {
 //   ・主畫面：上位命令（MCS／OCS 派下來的指令）、天車回傳狀態、位置資訊
 //   ・快速操作：走行／捲揚／側移／旋轉／夾爪 五個軸的伺服、原點、寸動，防墜、I/O 感測器、警報清除
 // 異常發生後天車會先「自動復歸」（自己重試），失敗才需要人工：
-//   按「警報清除」＝清掉異常碼，同時天車切成手動 →（依異常：伺服 ON、寸動、回原點…）→ 切自動。
+//   按「警報清除」＝清掉異常碼，同時天車切成手動 →（依異常：伺服 ON、寸動、檢查…）→ 選有／無貨賦歸 → 夾爪
+//   →（捲揚、側移回原點）→ 歸原點 → 原點成功後切上線（同時切回自動）。
 // 有「排除步驟」提示，按錯順序會在訊息列提醒（例如沒切手動不能清警報、捲揚不在原點不能走行）。
 // 畫面是依一般天車操作介面的功能做的通用教學版，不是任何廠商的實際軟體。
 
@@ -4355,8 +4314,8 @@ function apImpact(a) {
 const STEP_TXT = {
   confirm: '確認現場安全（前方軌道沒有人員、工具、掉落物）', release: '解除緊急停止', manual: '切手動（Auto → Manual）', clear: '按「警報清除」：清掉異常碼，天車同時切成手動',
   'servo:walk': '走行「伺服 On」', 'servo:hoist': '捲揚「伺服 On」', 'jog:walk': '走行「前進」寸動，讓讀碼器重新讀到條碼',
-  claw: '夾爪：無貨賦歸切到開極限、有貨賦歸確認在閉極限', hoavbl: '確認光閘區域淨空、機台端復歸，E84 的 HO_AVBL 恢復 ON', 'home:hoist': '捲揚「原點」：吊帶收回', 'home:shift': '側移「原點」：滑台收回', auto: '切自動（Manual → Auto），天車恢復運行',
-  cargo: '選賦歸方式：無貨賦歸（清貨）或有貨賦歸（不清貨）', homeall: '在「歸原點」旁邊選有／無 FOUP（要跟夾爪上一樣），再按「歸原點」，等原點成功',
+  claw: '夾爪：無貨賦歸切到開極限（放到機台上要先捲揚下降到放貨位置）、有貨賦歸確認在閉極限', 'home:hoist': '捲揚「原點」：吊帶收回', 'home:shift': '側移「原點」：滑台收回', auto: '切自動（Manual → Auto），天車恢復運行',
+  cargo: '（可選）選賦歸方式：選了會提示那個流程的動作，不選也可以直接操作', homeall: '在「歸原點」旁邊選有／無 FOUP（要跟夾爪上一樣），再按「歸原點」，等原點成功',
   online: '切上線：天車恢復自動、重新接任務',
   homefail: '歸原點失敗：天車無法復歸（要清貨、推車）', foreign: '到 Port 旁檢查 FOUP 上方：拿掉異物（手機、筆等），確認 FOUP 擺正', reboot: '天車斷電重啟，等控制器重新開機、連線',
   'chk:wheel': '檢查走行輪：磨損、異物卡住、軌道面油污或掉落物', 'chk:cover': '確認外殼／維修蓋蓋好、鎖扣扣好（開蓋檢知燈熄滅）', 'chk:bumper': '檢查碰撞感測器（保險桿）：讓它復位，確認前方沒有東西、車和貨沒有受損', push: '推車：人員把天車推到維修區（天車下線、送修）', hand: '手動切換到需要的手（轉彎＝下手、直行＝上手）',
@@ -4394,7 +4353,7 @@ function cargoMust(v, a) {
 const ESTOP_INFO = { code: 'E-104', title: '緊急停止（人員按下 E-STOP）',
   what: '有人在操作介面或現場按下了緊急停止，天車所有動作立刻停止。',
   impact: '跟天車故障停車一樣：停在軌道上，後面的車排隊。如果正在取放貨，吊帶和 FOUP 會停在半空中。',
-  steps: ['確認按下急停的原因已經排除、現場安全', '解除緊急停止', '警報清除（天車同時切成手動）', '確認各軸狀態正常後切自動'] };
+  steps: ['確認按下急停的原因已經排除、現場安全', '解除緊急停止', '警報清除（天車同時切成手動）', '歸原點，原點成功後切上線（同時切回自動）'] };
 const AXIS_OF_CODE = { 'E-204': 'hoist', 'E-101': 'walk', 'E-102': 'walk', 'E-103': 'walk', 'E-104': 'walk', 'E-201': 'claw', 'E-202': 'hoist', 'E-203': 'hoist', 'E-205': 'claw', 'E-206': 'hoist', 'E-106': 'walk', 'E-107': 'walk', 'E-108': 'walk' };
 const ON_HOME = (v) => v.hoist < 0.005 && Math.abs(v.shift) < 0.002;
 
@@ -4456,9 +4415,10 @@ function stepDone(v, a, s) {
     case 'servo:walk': return v.servo.walk;
     case 'servo:hoist': return v.servo.hoist;
     case 'jog:walk': return !!a.jogged;
-    // 賦歸方式：有貨賦歸＝貨留在夾爪上（夾爪要在閉極限）；無貨賦歸＝車上沒貨（清貨或本來就空車），夾爪開極限
-    case 'claw': return recMode(v, a) === 'cargo' ? !!v.carry && v.claw > 0.99 : !v.carry && v.claw < 0.01;
-    case 'cargo': return !!a.mode && !(a.mode === 'cargo' && cargoMust(v, a)) || (!v.carry && !canLift(v, a));
+    // 夾爪看「實際」有沒有貨：有貨＝閉極限夾牢（一定要清貨的情況除外）；沒貨＝開極限。賦歸方式選不選都可以
+    case 'claw': if (v.carry && a.portDrop) return false;
+      return v.carry ? v.claw > 0.99 && !cargoMust(v, a) : v.claw < 0.01;
+    case 'cargo': return true;                                            // 選賦歸方式是可選的提示，不擋流程
     case 'homefail': return !!a.homeFailed;
     case 'foreign': return !!a.foreignChecked;
     case 'reboot': return !!a.rebooted && !(v.rebootUntil > simTime);
@@ -4469,7 +4429,6 @@ function stepDone(v, a, s) {
     case 'online': return false;
     case 'home:hoist': return v.hoist < 0.005;
     case 'home:shift': return Math.abs(v.shift) < 0.002;
-    case 'hoavbl': return hoAvbl(a.port || transferPort(v));
     case 'auto': return false;
   }
   return true;
@@ -4511,30 +4470,63 @@ function hmiCargo(v, a, where) {
   }
   if (where === 'none') { if (v.carry) return hmiMsg('夾爪上有貨，要無貨賦歸得先清貨（放到機台上或推車）'); a.mode = 'nocargo'; v.manTouched = true; return hmiMsg('無貨賦歸：不夾貨。接著夾爪開極限 → 捲揚、側移回原點 → 歸原點 → 切上線（天車會重新取貨）'); }
   const f = v.carry; if (!f) return hmiMsg('夾爪上沒有貨');
+  if (where !== 'port') a.portDrop = null;
   if (where === 'cart') a.toCart = true;
   if (where === 'keep') { const why = cargoMust(v, a); if (why) return hmiMsg(`這個情況一定要清貨：${why}`); a.keepCargo = true; a.mode = 'cargo';
     if (v.claw < 0.99) { v.manTouched = true; return hmiMsg('有貨賦歸：夾爪現在不在閉極限，先把夾爪切到「閉極限」，確認 FOUP 夾牢，再捲揚回原點'); } return hmiMsg('有貨賦歸：貨留在夾爪上（閉極限），捲揚回原點時把貨拉上天車；切上線後天車重新執行這次取放'); }
   const job = v.job, port = TRANSFERRING.includes(v.state) ? transferPort(v) : null;   // 走行中清貨：不在 Port 上方
   if (where === 'port' && (!port || !TRANSFERRING.includes(v.state))) return hmiMsg('天車不在 Port 上方，貨只能放到推車');
   if (where === 'port' && port.foup) return hmiMsg('這個 Port 上已經有貨，不能放');
+  if (where === 'port') {                                                // 放到機台上：不是直接放好，要人員自己操作 捲揚下降 → 夾爪開 → 捲揚上升
+    a.portDrop = port; a.mode = 'nocargo'; v.manTouched = true;
+    log(`🧑‍🔧 ${v.id} 清貨：選擇把 ${f.id} 放到 ${port.name}（人員操作捲揚下降、開爪）`);
+    return hmiMsg(`清貨放到 ${port.name}：${dropHint(v, port)}`);
+  }
   v.carry = null; f.carrier = null; f.job = null; v.manTouched = true;
   if (job) { if (job.to.reserved && job.to !== port) job.to.reserved = false; const i = jobs.indexOf(job); if (i >= 0) jobs.splice(i, 1); }
-  if (where === 'port') {
-    placeFoupAt(f, port); port.foup = f; port.reserved = false; f.port = port;
-    if (v.op === 'pick') f.state = 'ready';                                // 放回原本要取貨的 Port：等重新派車
-    else if (port.owner.type === 'stb') { f.state = 'buffered'; f.timer = STB_DWELL * (0.3 + rndD() * 0.7); }
-    else if (port.owner.type === 'ntb') f.state = 'ntbOut';
-    else { machineCycleStart(port, f, procTime * (0.7 + rndD() * 0.6)); completed++; }
-    log(`🧑‍🔧 ${v.id} 清貨：人員把 ${f.id} 放到 ${port.name}`);
-  } else {
-    setFoupMatrix(f, new THREE.Matrix4().makeScale(0, 0, 0)); f.state = 'cart'; f.port = null;
-    cartFoups.push({ f, back: simTime + 300 });
-    log(`🛒 ${v.id} 清貨：人員把 ${f.id} 放到推車（交製造部確認或從 NTB 投回天車系統）`);
-  }
+  setFoupMatrix(f, new THREE.Matrix4().makeScale(0, 0, 0)); f.state = 'cart'; f.port = null;
+  cartFoups.push({ f, back: simTime + 300 });
+  log(`🛒 ${v.id} 清貨：人員把 ${f.id} 放到推車（交製造部確認或從 NTB 投回天車系統）`);
   v.job = null; v.op = null; v.state = 'idle'; v.route = []; v.target = null;
   if (port) port.e84 = null;
   a.mode = 'nocargo';
   hmiMsg('清貨完成（無貨賦歸）。接著夾爪開極限 → 捲揚、側移回原點 → 歸原點 → 切上線');
+}
+// 清貨放到機台上：捲揚要降到放貨位置（FOUP 坐到 Load Port 上）、側移在 Port 的位置，才能開爪
+const dropDepthOk = (v, p) => Math.abs(v.hoist - hoistDepth(p)) < 0.02;
+const dropShiftOk = (v, p) => Math.abs(v.shift - (p.lat || 0)) < 0.01;
+const dropReady = (v, p) => dropDepthOk(v, p) && dropShiftOk(v, p);
+function dropHint(v, p) {
+  if (!v.carry) return '貨已經放到 Port 上。接著捲揚回原點 → 側移回原點 → 歸原點 → 切上線';
+  if (!dropShiftOk(v, p)) return v.hoist > 0.05 ? '側移不在 Port 的位置：先把捲揚升回原點，再把側移移到 Port 上方' : '先把側移移到 Port 上方';
+  if (v.guard < 0.99) return '先把防墜「收合」，捲揚才能下降';
+  if (!dropDepthOk(v, p)) return '操作捲揚「下降」，把 FOUP 放到 Load Port 上（降到放貨位置會自動停）';
+  return '已到放貨位置：夾爪切到「開極限」，FOUP 就放在 Port 上了';
+}
+// 排除步驟裡的操作按鈕：照順序只給「現在該按的那一個」（都是一般手動操作，跟快速操作的按鈕一樣受互鎖）
+function dropBtns(v, p) {
+  if (!dropShiftOk(v, p)) return v.hoist > 0.05 ? '<button data-a="home:hoist">捲揚回原點</button>' : '<button data-a="drop:shift">側移到 Port 上方</button>';
+  if (v.guard < 0.99) return '<button data-a="guard:in">防墜收合</button>';
+  if (!dropDepthOk(v, p)) return '<button data-a="drop:lower">捲揚下降到放貨位置</button> <span class="mut">（也可以在快速操作按住捲揚「下降」）</span>';
+  return '<button data-a="claw:open">夾爪開極限</button>';
+}
+// 夾爪開到開極限：FOUP 留在 Port 上（跟自動放貨一樣），這筆搬運結束
+function finishPortDrop(v, a) {
+  const f = v.carry, port = a.portDrop, job = v.job; a.portDrop = null;
+  f.carrier = null; f.job = null; v.carry = null; v.claw = 0;
+  if (job) { if (job.to.reserved && job.to !== port) job.to.reserved = false; const i = jobs.indexOf(job); if (i >= 0) jobs.splice(i, 1); }
+  placeFoupAt(f, port); port.foup = f; port.reserved = false; f.port = port;
+  if (v.op === 'pick') f.state = 'ready';                                  // 放回原本要取貨的 Port：等重新派車
+  else if (port.owner.type === 'stb') { f.state = 'buffered'; f.timer = STB_DWELL * (0.3 + rndD() * 0.7); }
+  else if (port.owner.type === 'ntb') f.state = 'ntbOut';
+  else {
+    machineCycleStart(port, f, procTime * (0.7 + rndD() * 0.6)); completed++;
+    // 手動放貨會清掉任務與 E84；另保留放貨車，直到夾爪收回才允許台面前移。
+    if (f.state === 'docking') { port.manualReleaseVehicle = v; port.processStage = '等待天車夾爪收回'; }
+  }
+  log(`🧑‍🔧 ${v.id} 清貨：人員操作捲揚把 ${f.id} 放到 ${port.name}，夾爪開極限`);
+  v.job = null; v.op = null; v.state = 'idle'; v.route = []; v.target = null; port.e84 = null;
+  hmiMsg('FOUP 已放到 Port 上（無貨賦歸）。接著捲揚回原點 → 側移回原點 → 歸原點 → 切上線');
 }
 function cartTick() {
   for (let i = cartFoups.length - 1; i >= 0; i--) {
@@ -4549,6 +4541,36 @@ function cartTick() {
 }
 // ---------- 按住寸動：每一幀檢查互鎖，條件不成立就停 ----------
 const HOLD_SPD = { walk: 0.3, hoist: 0.45, shift: 0.3 };
+// ---------- 手動捲揚的碰撞邊界 ----------
+// 沒有物理碰撞，用「捲揚最多能降到哪」模擬：看夾爪正下方是什麼，碰到就停（不會穿模）
+//   有貨：下面是空 Port → FOUP 坐到 Port 上（放貨位置）；Port 上已經有 FOUP → 疊到那顆 FOUP 頂上；都沒有 → FOUP 碰到地板
+//   空夾爪：下面有 FOUP → 夾爪碰到 flange（夾取位置）；空 Port → 碰到 Port 台面；都沒有 → 碰到地板
+// 自動取放本來就是算好高度（hoistDepth），不經過這裡
+const FOUP_TOP = 0.686, GRIP_CLEAR = 0.01;                                 // FOUP 最高點（flange 頂）；空夾爪碰到台面／地板前留的間隙
+function portUnder(v) {                                                   // 夾爪正下方的 Port（含 STB、NTB）：水平距離 15 cm 內
+  const g = v.group.position, th = v.group.rotation.y, gx = g.x + Math.sin(th) * v.shift, gz = g.z + Math.cos(th) * v.shift;
+  let best = null, bd = 0.15;
+  for (const p of ports) { const d = Math.hypot(p.x - gx, p.z - gz); if (d < bd) { bd = d; best = p; } }
+  return best;
+}
+function hoistLimit(v) {
+  const gripY = h => v.group.position.y + GRIP_REST - h;                  // 捲揚放出 h 時，夾爪底面的高度
+  const toHoist = y => v.group.position.y + GRIP_REST - y;                // 夾爪底面要停在 y，捲揚放多少
+  const p = portUnder(v), below = p && p.foup && !p.foup.carrier && (p.dock || 0) <= 0.001 ? p.foup : null;   // 機台已經把 FOUP 拉進去（dock）就不在正下方
+  let y, why;
+  if (v.carry) {
+    if (below) { y = p.top + FOUP_TOP + FOUP_OFF; why = `下面的 ${p.name} 已經有 FOUP（${below.id}），再降會撞上去`; }
+    else if (p) { y = p.top + FOUP_OFF; why = `已到放貨位置（FOUP 坐到 ${p.name} 上了）`; }
+    else { y = FOUP_OFF; why = 'FOUP 已經碰到地板'; }
+  } else {
+    if (below) { y = p.top + FOUP_OFF; why = `已到夾取位置（夾爪碰到 ${below.id} 的 flange）`; }
+    else if (p) { y = p.top + GRIP_CLEAR; why = `夾爪已經碰到 ${p.name} 台面`; }
+    else { y = GRIP_CLEAR; why = '夾爪已經碰到地板'; }
+  }
+  const low = Math.min(H - 1.2, toHoist(y));
+  return { low, why: low < H - 1.2 ? why : '捲揚已經到下極限', y: gripY(low) };
+}
+const hoistLow = v => hoistLimit(v).low;
 const HOLD_NAME = { walk: ['後退', '前進'], hoist: ['上升', '下降'], shift: ['右移', '左移'], rot: ['右旋', '左旋'] };
 function holdBlock(v, ax, dir) {                                         // 回傳擋下來的原因；可以動就回傳 null
   if (ax === 'walk') {
@@ -4559,7 +4581,7 @@ function holdBlock(v, ax, dir) {                                         // 回�
     if (Math.abs(v.shift) > 0.002 && Math.abs(v.shift) < STB_OFFSET - 0.01) return '側移在半途，捲揚不能動';
     if (v.guard < 0.99 && dir > 0) return '防墜還伸著，捲揚下降會撞到。請先「收合」防墜';
     if (dir < 0 && v.hoist <= 0) return '捲揚已經在上極限（原點）';
-    if (dir > 0 && v.hoist >= H - 1.2) return '捲揚已經到下極限';
+    if (dir > 0) { const lim = hoistLimit(v); if (v.hoist >= lim.low - 1e-4) return `捲揚停止：${lim.why}`; }
   }
   if (ax === 'shift') {
     if (v.hoist > 0.05) return '捲揚不在原點，側移不能動';
@@ -4602,7 +4624,7 @@ function holdStep(v, h, dt) {
     if (mv <= 0) { if (manualForwardRoom(v) <= 0) { hmiMsg("分岔互鎖：確認前後手一致、換手完成及軌道可通行"); return false; } if (pushParked(v, lead)) return true; hmiMsg('前方有車，寸動停止'); return false; }
     advance(v, mv); v.odo += mv;
     const a = vAlarm(v); if (a && a.codeCleared) { a.jogDist = (a.jogDist || 0) + mv; if (a.jogDist >= 0.3) a.jogged = true; }
-  } else if (h.ax === 'hoist') { v.hoist = Math.max(0, Math.min(H - 1.2, v.hoist + h.dir * step)); v.hv = 0; }
+  } else if (h.ax === 'hoist') { v.hoist = Math.max(0, Math.min(hoistLow(v), v.hoist + h.dir * step)); v.hv = 0; }
   else if (h.ax === 'shift') v.shift = Math.max(-STB_OFFSET, Math.min(STB_OFFSET, v.shift + h.dir * step));
   return true;
 }
@@ -4628,6 +4650,9 @@ function hmiTick(dt) {
     if (m.shift !== undefined) { v.shift = mv(v.shift, m.shift, 0.3); if (v.shift === m.shift) delete m.shift; }
     if (m.guard !== undefined) { v.guard = mv(v.guard, m.guard, 1 / GUARD_TIME); if (v.guard === m.guard) delete m.guard; }
     if (m.claw !== undefined) { v.claw = mv(v.claw, m.claw, 1 / CLAW_TIME); if (v.claw === m.claw) delete m.claw; }
+    if (v.carry && v.claw < 0.01) { const a = vAlarm(v); if (a && a.portDrop) finishPortDrop(v, a); }   // 清貨放到機台上：開到開極限，貨留在 Port 上
+    if (!v.carry && v.claw > 0.99) { const a = vAlarm(v); if (a && a.pendingLift) { a.pendingLift = false; if (canLift(v, a)) hmiCargo(v, a, 'lift'); } }   // 閉到閉極限：夾住 FOUP
+    if (v.claw < 0.99 && m.claw === 0) { const a = vAlarm(v); if (a) a.pendingLift = false; }   // 中途改按開爪：取消夾取
     if (m.hold && !holdStep(v, m.hold, dt)) m.hold = null;
     if (m.jog < 0) {
       const why = holdBlock(v, 'walk', -1);
@@ -4776,7 +4801,7 @@ function hmiAct(act) {
       if (ax === 'hoist') {
         if (Math.abs(v.shift) > 0.002 && Math.abs(v.shift) < STB_OFFSET - 0.01) return hmiMsg('側移在半途，捲揚不能動');
         if (v.guard < 0.99 && dir > 0) return hmiMsg('防墜還伸著，捲揚下降會撞到。請先「收合」防墜');
-        v.man.hoist = Math.max(0, Math.min(H - 1.2, (v.man.hoist ?? v.hoist) + dir * 0.2)); return;
+        v.man.hoist = Math.max(0, Math.min(hoistLow(v), (v.man.hoist ?? v.hoist) + dir * 0.2)); return;
       }
       if (ax === 'shift') {
         if (v.hoist > 0.05) return hmiMsg('捲揚不在原點，側移不能動');
@@ -4789,7 +4814,23 @@ function hmiAct(act) {
       if (!needManual(v, 'claw')) return;
       const open = axis === 'open';
       if (!open && a && a.clawUnknown && v.carry) return hmiMsg('夾爪狀態不明，不能確定 FOUP 有沒有夾牢。請先清貨（把 FOUP 放到推車或機台上）');
-      if (open && v.carry && v.state !== 'release') return hmiMsg('⚠ 夾爪上有 FOUP 而且不在放貨位置，禁止開爪（FOUP 會掉下去）');
+      if (!open && !v.carry) {                                            // 空夾爪降在 FOUP 的 flange 上：閉爪＝把貨夾起來（有貨賦歸）
+        const p = portUnder(v);
+        if (p && p.foup && !p.foup.carrier && Math.abs(v.hoist - hoistDepth(p)) < 0.12) {
+          if (!a) return hmiMsg('沒有異常時不能手動夾取 FOUP');
+          if (a.foreignObj && a.foreignObj.foreign) return hmiMsg(`FOUP 上有${a.foreignObj.foreign.name}，夾爪夾不到。請先拿掉異物`);
+          if (!canLift(v, a)) return hmiMsg('這顆 FOUP 不是這筆搬運要取的貨，禁止夾取');
+          a.pendingLift = true;
+        }
+      }
+      if (open && v.carry) {                                              // 有貨開爪：只有「清貨放到機台上」、而且捲揚降到放貨位置才行
+        if (a && !a.portDrop) {                                           // 沒按「清貨放到機台上」也可以：自己把 FOUP 降到這筆搬運的 Port 上，就能開爪放貨
+          const q = transferPort(v);
+          if (q && TRANSFERRING.includes(v.state) && !q.foup && portUnder(v) === q && dropReady(v, q)) { a.portDrop = q; a.mode = 'nocargo'; }
+        }
+        if (!a || !a.portDrop) return hmiMsg('⚠ 夾爪上有 FOUP，而且沒有坐在這筆搬運的 Port 上，禁止開爪（FOUP 會掉下去）');
+        if (!dropReady(v, a.portDrop)) return hmiMsg(`⚠ 還不在放貨位置，禁止開爪（FOUP 會掉下去）。${dropHint(v, a.portDrop)}`);
+      }
       v.manTouched = true; v.man.claw = open ? 0 : 1; return hmiMsg(`夾爪${open ? '開' : '閉'}`);
     }
     case 'guard': {
@@ -4804,6 +4845,13 @@ function hmiAct(act) {
       setOffline(v, false); hmiMsg('已切上線：天車恢復自動、重新接任務 ✔'); return;
     }
     case 'cargo': return hmiCargo(v, a, axis);
+    case 'drop': {                                                       // 清貨放到機台上：人員操作 側移對準 Port／捲揚下降到放貨位置
+      const p = a && a.portDrop; if (!p || !v.carry) return hmiMsg('目前沒有要放到 Port 上的貨');
+      if (axis === 'shift') { if (!needManual(v, 'shift')) return; if (v.hoist > 0.05) return hmiMsg('捲揚不在原點，側移不能動'); v.manTouched = true; v.man.shift = p.lat || 0; return hmiMsg('側移移到 Port 上方中…'); }
+      if (!needManual(v, 'hoist')) return;
+      const why = holdBlock(v, 'hoist', 1); if (why) return hmiMsg(why);
+      v.manTouched = true; v.man.hoist = hoistDepth(p); return hmiMsg('捲揚下降中：把 FOUP 放到 Port 上…');
+    }
     case 'reboot': {                                                    // 天車斷電重啟：約 15 秒後控制器重新開機、連線
       if (!a || a.info.code !== 'E-109') return hmiMsg('目前不需要重啟');
       if (v.rebootUntil > simTime) return hmiMsg('重啟中，等控制器開機…');
@@ -5080,24 +5128,39 @@ function e84Panel(v) {
   return `<h5>E84 訊號（${p.name}）</h5><div class="e84g"><b>天車→機台</b>${['VALID', 'CS_0', 'TR_REQ', 'BUSY', 'COMPT'].map(n => lamp(n, S[n])).join('')}</div>
     <div class="e84g"><b>機台→天車</b>${lamp('PWR', true)}${lamp('HO_AVBL', S.HO_AVBL, !S.HO_AVBL)}${lamp('READY', S.READY)}${lamp('L_REQ', S.L_REQ)}${lamp('U_REQ', S.U_REQ)}${lamp('ES', S.ES, !S.ES)}</div>`;   // ES：訊號 ON＝沒有急停，燈平常就亮；急停時熄滅
 }
+// 選賦歸方式（可選）：按了只是讓旁邊提示那個流程的動作；不按也可以直接操作各軸（夾爪閉極限＝夾起來、降到 Port 上開爪＝放貨）
+function cargoTip(v, a, must) {
+  if (stepDone(v, a, 'homeall') || v.homing) return '';
+  const rec = recRecord(v);
+  const btns = v.carry
+    ? `<div class="cg"><b>無貨賦歸：</b>${TRANSFERRING.includes(v.state) ? `<button data-a="cargo:port" class="${a.portDrop ? 'sel' : ''}">清貨放到機台上</button>` : ''}<button data-a="cargo:cart">清貨放到推車</button></div>${must ? '' : `<div class="cg"><b>有貨賦歸：</b><button data-a="cargo:keep" class="${a.mode === 'cargo' ? 'sel' : ''}">不清貨，貨留在車上</button></div>`}`
+    : canLift(v, a) ? `<div class="cg"><b>有貨賦歸：</b><button data-a="cargo:lift">夾起來帶走</button></div><div class="cg"><b>無貨賦歸：</b><button data-a="cargo:none" class="${a.mode === 'nocargo' ? 'sel' : ''}">不夾貨</button></div>` : '';
+  const flow = a.portDrop && v.carry ? `目前選擇：清貨放到 ${a.portDrop.name} → ${dropHint(v, a.portDrop)}`
+    : a.mode === 'cargo' ? '目前選擇：有貨賦歸 → 夾爪確認閉極限 → 捲揚回原點把貨拉上天車 → 側移回原點 → 歸原點（選有 FOUP）→ 切上線'
+    : a.mode === 'nocargo' ? '目前選擇：無貨賦歸 → 夾爪開極限 → 捲揚、側移回原點 → 歸原點（選無 FOUP）→ 切上線'
+    : '可以先選一種，旁邊會提示這個流程的動作；不選也可以直接操作（夾爪閉極限＝把貨夾起來，FOUP 降到 Port 上再開爪＝放貨）';
+  if (!btns && !rec && !a.mode) return '';
+  return `<li class="opt">💡 選賦歸方式（可選）${rec ? `<div class="mut rr">📋 ${rec}</div>` : ''}${btns}<div class="mut rr">${flow}</div>${must ? `<div class="must">⚠ 一定要清貨（無貨賦歸）：${must}</div>` : ''}</li>`;
+}
 function recoveryBox(v, a) {
-  if (!a) return `<div class="hbox rec"><h5>異常排除步驟</h5><p class="mut">這台車目前沒有異常。<br>想練習的話：按 EMERGENCY STOP，或在面板觸發「天車故障停車」「取放貨異常」，再回來這裡排除。</p></div>`;
+  if (!a) return `<div class="hbox rec"><h5>異常排除步驟</h5><p class="mut">這台車目前沒有異常。<br>想練習的話：按 EMERGENCY STOP，或在異常分頁勾「隨機自動發生」、觸發其他異常，再回來這裡排除。</p></div>`;
   if (a.autoRec) return `<div class="hbox rec"><h5>${a.info.code} 自動復歸中…</h5><div class="mut">${a.info.title}</div><p>天車正在自己重試（約 ${Math.ceil(a.autoRec.t)} 秒）。<br>成功的話會自己繼續跑；失敗才需要人工復歸。</p></div>`;
   const steps = recList(a), must = cargoMust(v, a);
   let next = true;
   return `<div class="hbox rec"><h5>人工復歸步驟：${a.info.code}</h5><div class="mut">${a.info.title}${a.noAutoRec ? '（這類異常不會自動復歸）' : a.autoRecFailed ? '（自動復歸失敗）' : ''}</div>${a.type === 'vehicle' && v.carry ? `<div class="mut">🟧 車上有貨（${v.carry.id}）：有貨賦歸，貨留在車上，切上線後繼續送</div>` : ''}<ol>${steps.map(s => {
+    if (s === 'cargo') return cargoTip(v, a, must);                      // 可選：不算在步驟裡，也不擋
     const ok = stepDone(v, a, s), cur = !ok && next; if (cur) next = false;
     const extra = s === 'confirm' && !ok ? ` <button data-a="confirm">確認</button>`
-      : s === 'cargo' && !ok ? `${recRecord(v) ? `<div class="mut rr">📋 ${recRecord(v)}</div>` : ''}${v.carry
-          ? `<div class="cg"><b>無貨賦歸：</b>${TRANSFERRING.includes(v.state) ? '<button data-a="cargo:port">清貨放到機台上</button>' : ''}<button data-a="cargo:cart">清貨放到推車</button></div>${must ? '' : `<div class="cg"><b>有貨賦歸：</b><button data-a="cargo:keep">不清貨，貨留在車上</button></div>`}`
-          : `<div class="cg"><b>有貨賦歸：</b><button data-a="cargo:lift">夾起來帶走</button></div><div class="cg"><b>無貨賦歸：</b><button data-a="cargo:none">不夾貨</button></div>`}${must ? `<div class="must">⚠ 一定要清貨（無貨賦歸）：${must}</div>` : ''}`
       : s === 'reboot' && !ok ? (v.rebootUntil > simTime ? ` <span class="mut">重啟中…約 ${Math.ceil(v.rebootUntil - simTime)} 秒</span>` : ` <button data-a="reboot">斷電重啟</button>`)
       : s.startsWith('chk:') && !ok ? ` <button data-a="${s}">確認完成</button>`
-      : s === 'claw' && !ok ? ` <button data-a="claw:${recMode(v, a) === 'cargo' ? 'close' : 'open'}">${recMode(v, a) === 'cargo' ? '閉極限' : '開極限'}</button>`
+      : s === 'claw' && !ok && a.portDrop && v.carry ? `<div class="mut rr">📦 ${dropHint(v, a.portDrop)}</div><div class="cg">${dropBtns(v, a.portDrop)}</div>`
+      : s === 'claw' && !ok ? (v.carry && must ? '' : ` <button data-a="claw:${v.carry ? 'close' : 'open'}">${v.carry ? '閉極限' : '開極限'}</button>`)
       : s === 'foreign' && !ok ? ` <button data-a="foreign">${a.foreignObj ? `拿掉${a.foreignObj.foreign ? a.foreignObj.foreign.name : '異物'}` : '確認沒有異物、FOUP 擺正'}</button>`
       : s === 'push' && cur ? ` <button data-a="push">開始推車</button>`
       : s === 'hand' && !ok ? ` <button data-a="hand:need">切${handName(v.handNeed || 'up')}</button>` : '';
-    const txt = s === 'claw' ? (recMode(v, a) === 'cargo' ? '有貨賦歸：確認夾爪在「閉極限」（FOUP 夾牢）' : '無貨賦歸：夾爪切到「開極限」') : STEP_TXT[s];
+    const txt = s === 'claw' ? (a.portDrop && v.carry ? `清貨放到 ${a.portDrop.name}：人員操作捲揚下降，把 FOUP 放到 Port 上 → 夾爪切到「開極限」`
+      : v.carry && must ? '一定要清貨：先把貨清到機台上或推車（上面的「選賦歸方式」），夾爪再切到「開極限」'
+      : v.carry ? '夾爪上有貨：確認夾爪在「閉極限」（FOUP 夾牢）' : '夾爪上沒貨：夾爪切到「開極限」') : STEP_TXT[s];
     return `<li class="${ok ? 'ok' : cur ? 'cur' : ''}">${ok ? '✔' : cur ? '➜' : '・'} ${txt}${extra}</li>`;
   }).join('')}</ol></div>`;
 }
@@ -5183,9 +5246,20 @@ function detailTick(v, dt) {
     }
     advance(v, step); v.odo += step;
     if (a && a.codeCleared) { a.jogDist = (a.jogDist || 0) + step; if (a.jogDist >= 0.3) a.jogged = true; }
+  } else if (m.ax === 'hoist' && m.dir > 0 && v.hoist + step >= hoistLow(v)) {   // 碰撞邊界：夾爪／FOUP 碰到下面的東西就停
+    const lim = hoistLimit(v); v.hoist = lim.low; v.hv = 0; detailStop(v, '碰到下方物體，停止'); if (v === hmiV) hmiMsg(`捲揚停止：${lim.why}`); return;
   } else { v[m.ax] += m.dir * step; if (m.ax === 'hoist') v.hv = 0; }
   m.remaining = Math.max(0, m.remaining - step);
   if (m.remaining < 1e-7) { detailStop(v, '命令完成'); if (v === hmiV) hmiMsg(`${AXIS_NAME[m.ax]}命令完成`); }
+}
+// 夾爪狀態（跟快速操作同一套判斷）：到極限才顯示開／閉極限，移動中顯示開爪中／閉爪中
+function clawState(v, a) {
+  if (v.claw > 0.99) return { text: v.carry ? '閉極限（有貨）' : '閉極限', limit: true };
+  if (v.claw < 0.01) return { text: '開極限', limit: true };
+  const cmd = v.man && v.man.claw;
+  if (cmd !== undefined) return { text: cmd ? '閉爪中' : '開爪中', limit: false };
+  if (a && a.clawUnknown && !v.homing) return { text: '狀態不明', limit: false };
+  return { text: '動作中', limit: false };
 }
 function renderDetail(v, d) {
   detailInit(v); const a = vAlarm(v), active = v.detailMove;
@@ -5195,9 +5269,11 @@ function renderDetail(v, d) {
     const param = (key, label) => `<label>${label}<input id="dp-${ax}-${key}" data-dparam="${ax}:${key}" aria-label="${AXIS_NAME[ax]}${label}" type="number" min="0.1" max="${key === 'speed' ? limits[0] : key === 'distance' ? limits[1] : limits[2]}" step="any" value="${p[key]}" ${active ? 'disabled' : ''}></label>`;
     const code = AXIS_OF_CODE[a && a.info.code] === ax ? d.code : '0';
     const speed = busy ? active.speed * 1000 : ax === 'walk' ? v.v * 1000 : (v.detailVelocity && v.detailVelocity[ax]) || 0;
-    return `<section class="detail-axis"><div class="da-title"><h5>${AXIS_NAME[ax]}</h5><button class="svl ${v.servo[ax] ? 'on' : 'off'}" data-a="servo:${ax}:${v.servo[ax] ? 'off' : 'on'}">伺服 ${v.servo[ax] ? 'On' : 'Off'}</button><span class="done ${busy ? '' : 'ok'}">${busy ? '動作中' : v.detailStatus[ax] || (ax === 'rot' ? '固定軸' : '待命')}</span></div>
+    const cs = ax === 'claw' ? clawState(v, a) : null;               // 夾爪：狀態直接顯示開極限／閉極限／開爪中…（不顯示「待命」）
+    const st = cs ? cs.text : busy ? '動作中' : v.detailStatus[ax] || (ax === 'rot' ? '固定軸' : '待命');
+    return `<section class="detail-axis"><div class="da-title"><h5>${AXIS_NAME[ax]}</h5><button class="svl ${v.servo[ax] ? 'on' : 'off'}" data-a="servo:${ax}:${v.servo[ax] ? 'off' : 'on'}">伺服 ${v.servo[ax] ? 'On' : 'Off'}</button><span class="done ${cs ? (cs.limit ? 'ok' : '') : busy ? '' : 'ok'}">${st}</span></div>
     <div class="da-fields">${p ? param('speed','速度 (mm/s)') + param('distance','移動量 (mm)') + param('accel','加速度 (mm/s²)') + param('decel','減速度 (mm/s²)') : `<div class="da-note">${ax === 'rot' ? '本機型旋轉軸固定，僅顯示角度。' : '夾爪使用開／閉極限控制；位置以行程百分比表示。'}</div>`}
-    <label>目前位置 (${ax === 'rot' ? 'rad' : ax === 'claw' ? '%' : 'mm'})<output>${f1(detailPosition(v,ax))}</output></label><label>目前速度 (${ax === 'rot' ? 'rad/s' : ax === 'claw' ? '%/s' : 'mm/s'})<output>${f1(speed)}</output></label><label>異常碼<output class="da-code ${code !== '0' ? 'bad' : ''}">${code}</output></label></div>
+    <label>目前位置 (${ax === 'rot' ? 'rad' : ax === 'claw' ? '%' : 'mm'})<output>${f1(detailPosition(v,ax))}</output></label><label>目前速度 (${ax === 'rot' ? 'rad/s' : ax === 'claw' ? '%/s' : 'mm/s'})<output>${f1(speed)}</output></label><label>異常碼<output class="da-code ${code !== '0' ? 'bad' : ''}">${code}</output></label>${cs ? `<label>夾爪狀態<output>${cs.text}</output></label>` : ''}</div>
     <div class="da-actions">${p ? [-1,1].map(dir => `<button data-a="detail:move:${ax}:${dir}" ${active ? 'disabled' : ''}>${dirs[ax][dir > 0 ? 1 : 0]}指定量</button>`).join('') : ax === 'claw' ? '<button data-a="claw:open">開極限</button><button data-a="claw:close">閉極限</button>' : '<button disabled>旋轉固定</button>'}
     ${['hoist','shift'].includes(ax) ? `<button data-a="home:${ax}">回原點</button>` : ''}<button data-a="${busy ? 'detail:stop:' + ax : 'stop'}">停止</button></div></section>`;
   }).join('');
@@ -5374,8 +5450,8 @@ $('btnVehPm').onclick = () => { if (followed) vehPm(followed); updateUI(); };
 // 異常事件
 document.querySelectorAll('[data-alarm]').forEach(b => b.onclick = () => {
   const t = b.dataset.alarm;
-  const a = ({ vehicle: raiseVehicleFault, transfer: raiseTransferFault, machine: raiseMachineDown, track: raiseTrackBlock, ap: raiseApDown, host: raiseHostDown, curtain: raiseCurtain, hand: raiseHandFail, hodrop: raiseHoDrop, cantrec: raiseCantRecover, homid: raiseHoMid, foreign: () => raiseForeignObject(), tilt: raiseGripTilt, claw: raiseClawUnknown, near: raiseNearPort, norec: raiseNoRecover })[t]();
-  if (a) { openAlarmCard(a); focusAlarm(a); } else if (!['transfer', 'curtain', 'hand', 'claw', 'near', 'hodrop', 'homid', 'cantrec', 'foreign', 'tilt'].includes(t)) log('現在找不到可以發生這個異常的對象');
+  const a = ({ curtain: raiseCurtain, hand: raiseHandFail, hodrop: raiseHoDrop, cantrec: raiseCantRecover, homid: raiseHoMid, foreign: () => raiseForeignObject(), tilt: raiseGripTilt, claw: raiseClawUnknown, norec: raiseNoRecover })[t]();
+  if (a) { openAlarmCard(a); focusAlarm(a); } else if (!['transfer', 'curtain', 'hand', 'claw', 'hodrop', 'homid', 'cantrec', 'foreign', 'tilt'].includes(t)) log('現在找不到可以發生這個異常的對象');
   updateUI();
 });
 function setShowComm(on) { showComm = on; $('showComm').checked = on; }
@@ -5411,7 +5487,6 @@ $('alarmList').addEventListener('click', e => {
   if (btn.dataset.act === 'info') openAlarmCard(a);
   if (btn.dataset.act === 'view') focusAlarm(a);
   if (btn.dataset.act === 'clear') clearAlarm(a);
-  if (btn.dataset.act === 'notify') notifyEngineer(a);
   updateUI();
 });
 $('alarmBanner').onclick = () => { if (alarms.length) { openAlarmCard(alarms[0]); focusAlarm(alarms[0]); } };
@@ -5492,7 +5567,7 @@ const INFO_CARDS = {
     勾「顯示無線網路」可以看到每台車連到哪一台 AP（線的顏色＝AP），地上的圓圈是每台 AP 的範圍。</p>
     <h4>AP 連線數上限</h4><p>一台 AP 同時能連的天車有限（這裡預設 ${AP_CAP} 台，可以在「系統功能」調）。滿了，新來的車只能找旁邊的 AP；旁邊也滿了或收不到，就會斷線。
     平常車子分散不會滿；但前面有車故障擋路、後面塞了一長串時，那一區的 AP 就可能被塞滿，後面的車跟著斷線。顯示無線網路時，AP 名牌會寫「連線數／上限」，範圍圈快滿變黃、滿了變紅。</p>
-    <h4>AP 斷線時</h4><p>相鄰 AP 的範圍刻意重疊，所以一台 AP 斷了，大部分車會漫遊到隔壁；隔壁也收不到的角落，天車會「通訊中斷」（頭上出現紅色記號）：</p>
+    <h4>收不到 AP 時（通訊中斷）</h4><p>相鄰 AP 的範圍刻意重疊，所以一台 AP 滿了或收不到，大部分車會漫遊到隔壁；隔壁也收不到的地方，天車會「通訊中斷」（頭上出現紅色記號）：</p>
     <ul class="impact"><li>手上已經收到的指令照做（路線已經在車上）</li><li>收不到新指令，派車系統不會派給它</li>
     <li>做完了回報不出去，MCS 不知道 FOUP 已經放好，那個 FOUP 的下一站也會延遲；恢復通訊後才補回報</li><li>前後車防撞靠車頭感測器，跟無線網路無關，所以不會因為斷線撞車</li></ul>
     <p class="mut">AP 數量、位置、漫遊門檻都是示意，實際以各廠網路規劃為準。</p>`],
@@ -5500,9 +5575,9 @@ const INFO_CARDS = {
     <p><button class="primary" data-run="e84demo">▶ 播放 E84 交握動畫</button> <span class="mut">鏡頭會跟著一台天車，畫面下方顯示訊號燈和時序圖</span></p>
     <h4>為什麼要交握</h4><p>天車要把 FOUP 放到機台的 Load Port（或從上面拿走）之前，要先跟機台確認「現在可以」，不然機台正在動作時放下去會撞到。
     這套訊號的標準叫 SEMI E84，跟無線 AP 是分開的。</p>
-    <h4>兩端各一顆光通訊器（PIO）</h4><p>天車和 Load Port 各裝一顆 E84 光通訊器，用紅外光對射：機台端裝在機台頂部（靠軌道那一側的邊緣）、朝上；天車端裝在車頂靠機台那一側，收發窗朝下對著它。
+    <h4>兩端各一顆光通訊器（PIO）</h4><p>天車和 Load Port 各裝一顆 E84 光通訊器，用紅外光對射：機台端裝在機台頂部（靠軌道那一側的邊緣）、朝上；天車端裝在夾爪單元裡面，從外面看不到。
     天車停在 Port 正上方時兩顆剛好對準。每顆有 8 個送出（OUT）、8 個接收（IN），天車的 OUT 就是機台的 IN，反之亦然。
-    模擬裡 Load Port 端那顆平常亮綠燈（HO_AVBL ON），交握時兩顆一起閃青色、中間有一道光束，訊號每變一次就亮一下。
+    模擬裡 Load Port 端那顆平常亮綠燈（HO_AVBL ON），交握時閃青色，訊號每變一次就亮一下（紅外光肉眼看不到，所以不畫光束）。
     停不準、被擋到或鏡面髒了會收不到訊號，就是現場常見的交握逾時原因之一。</p>
     <h4>流程（簡化）</h4><ol><li>前提：機台送出 HO_AVBL（可以交握）＝ON，代表機台正常、Load Port 前面的光閘沒被擋到</li><li>天車：CS_0（選哪個 Port）＋ VALID（我要開始了）</li><li>機台：L_REQ（可以放）／U_REQ（可以取）</li>
     <li>天車：TR_REQ（請求搬運）</li><li>機台：READY（收到 TR_REQ、Load Port 準備好才亮）→ 天車：BUSY（開始下降、取放）</li><li>取放完、捲揚升上來：天車 BUSY 關、COMPT（完成）</li><li>機台 READY 關 → 天車 VALID、COMPT 關，交握結束</li></ol>
@@ -5516,7 +5591,7 @@ const INFO_CARDS = {
     「異常」分頁的「光閘遮斷（E84 中斷）」可以示範：光束會變紅閃，操作介面主畫面的 E84 訊號燈 HO_AVBL 會變紅。</p>
     <h4>在模擬裡看</h4><ul class="impact"><li>跟隨一台天車，到機台 Load Port 時狀態會顯示 E84 每一步；Port 的燈號青色快閃＝交握中；操作介面主畫面有 E84 訊號燈</li>
     <li>STB 儲格是被動的架子，不用交握，直接放</li>
-    <li>機台當機時機台不會回應，天車等 ${E84_TIMEOUT} 秒逾時就放棄：放貨改送 STB、取貨取消</li></ul>
+    <li>交握前 HO_AVBL 是 OFF（機台不回應），天車等 ${E84_TIMEOUT} 秒逾時就放棄：放貨改送 STB、取貨取消</li></ul>
     <p class="mut">實際的訊號時序、逾時時間（TA1～TA3 等）依 E84 規範和各廠設定為準。</p>`],
   mesh: ['📡 天車 Mesh 網狀網路', `
     <h4>跟固定 AP 有什麼不同</h4><p>固定 AP：每台天車直接連天花板上最近的 AP。<br>
@@ -5527,7 +5602,7 @@ const INFO_CARDS = {
     車越擠每一跳的延遲增加越快，總延遲超過 ${LAT_MAX} ms 就逾時。所以 Mesh 不會有「AP 被塞滿」的問題，但塞車時瓶頸會換到「靠近閘道器的轉送車」和「頻道擁擠」。三個上限都可以在「系統功能」調。</p>
     <h4>優點和缺點</h4><ul class="impact"><li>需要的固定設備少，閘道器或某台車斷了會自動改走別條路（自我修復）</li>
     <li>要靠天車夠密：車少、區域偏僻時可能連不上；跳數越多延遲越大</li><li>軌道上休息的空車也能幫忙轉送</li>
-    <li>可以試試：觸發「無線 AP 斷線」（Mesh 模式下是閘道器斷線），或減少天車數量，看看斷線的車變多</li></ul>
+    <li>可以試試：減少天車數量，看看斷線的車變多</li></ul>
     <p class="mut">範圍、閘道器數量都是示意，實際以各廠設備為準。</p>`],
   auto: ['🤝 天車自主接任務（競標）', `
     <h4>中央派車</h4><p>MCS／OCS 看全廠，把每筆任務直接指定給沿軌道最近的空車。</p>
@@ -5550,7 +5625,7 @@ const INFO_CARDS = {
     <h4>對派工和搬運的影響</h4><ul>
       <li>有 Q-time 的貨，派工時通常會被提高優先順序；越接近到期越急。</li>
       <li>搬運越少繞路越好：少回一次儲位，就少等一段時間（見「機台直送」說明）。</li>
-      <li>天車異常、軌道塞車、派車系統當機，都可能讓貨超過 Q-time。所以現場異常要盡快復歸。</li></ul>
+      <li>天車異常、軌道塞車，都可能讓貨超過 Q-time。所以現場異常要盡快復歸。</li></ul>
     <h4>這個模擬</h4><p>目前還沒有模擬 Q-time，只有一般、急件、特急三種優先級。</p>
     <ul class="impact"><li>超過 Q-time：可能要重工、工程判定或報廢，損失比單純延遲大很多</li></ul>`],
   dispatch: ['📋 派工與派車邏輯（這個模擬）', `
@@ -5786,20 +5861,35 @@ function closeCards() { if (openAlarm) closeAlarmCard(); if (maintCardOpen) clos
 const HMI_SEL = { manual: '[data-a="manual"]', clear: '.aclr', 'servo:walk': '[data-a="servo:walk:on"]', 'servo:hoist': '[data-a="servo:hoist:on"]',
   'jog:walk': '[data-hold="walk:1"]', claw: '[data-a="claw:open"]', 'home:hoist': '[data-a="home:hoist"]', 'home:shift': '[data-a="home:shift"]',
   confirm: '.rec [data-a="confirm"]', release: '.estop', auto: '[data-a="auto"]',
-  cargo: '.rec [data-a^="cargo:"]', homeall: '[data-a="home:all"]', online: '[data-a="online"]', hand: '.rec [data-a="hand:need"]', hoavbl: '.rec', foreign: '.rec [data-a="foreign"]', reboot: '.rec [data-a="reboot"]',
+  cargo: '.rec [data-a^="cargo:"]', homeall: '[data-a="home:all"]', online: '[data-a="online"]', hand: '.rec [data-a="hand:need"]', foreign: '.rec [data-a="foreign"]', reboot: '.rec [data-a="reboot"]',
   'chk:wheel': '.rec [data-a="chk:wheel"]', 'chk:cover': '.rec [data-a="chk:cover"]', 'chk:bumper': '.rec [data-a="chk:bumper"]' };
 const HMI_WHY = {
   manual: '異常排除一定先切「手動」：天車就不會被系統自動叫走，人員才能安全操作。', clear: '按畫面下方紅色的「警報清除」：清掉異常碼，天車同時切成手動，人員才能安全操作各軸（異常碼不清，伺服、各軸都不能動）。',
   'servo:walk': '馬達過載時走行伺服會跳脫（Off），清完警報要再把走行「伺服 On」。', 'servo:hoist': '吊帶異常時捲揚伺服跳脫了，要先把捲揚「伺服 On」，捲揚才能動。',
-  'jog:walk': '讀不到條碼，天車不知道自己在哪。手動往前「寸動」一小段，讓讀碼器重新讀到條碼。', claw: '夾爪「開」，人員確認 FOUP 有放正。',
+  'jog:walk': '讀不到條碼，天車不知道自己在哪。手動往前「寸動」一小段，讓讀碼器重新讀到條碼。', claw: '夾爪依賦歸方式切換：無貨賦歸切到「開極限」，有貨賦歸確認在「閉極限」（FOUP 夾牢）。選了「清貨放到機台上」的話，要人員自己操作：防墜收合 → 捲揚下降到放貨位置（FOUP 坐到 Port 上）→ 夾爪開極限，之後再捲揚回原點。',
   'home:hoist': '捲揚「原點」：把吊帶和夾爪收回車上。', 'home:shift': '側移「原點」：把滑台收回車子正中間。', confirm: '先確認前方軌道上沒有人員、工具或掉落物，再往下做。',
   release: '把緊急停止解除。',
   cargo: '選賦歸方式：先看紀錄——要上機的貨（放貨）就清貨放到機台上、無貨賦歸；要夾走的貨（取貨）就有貨賦歸，把貨帶走。這裡示範第一個選項。',
   homeall: '按「歸原點」：所有機構依序做一次原點校正，等「原點成功」。', online: '原點成功後「切上線」：天車恢復自動、重新接任務。',
   'chk:wheel': '到現場檢查走行輪：有沒有磨損、卡異物，軌道面有沒有油污或掉落物。', 'chk:cover': '確認天車外殼／維修蓋蓋好、鎖扣扣好。', 'chk:bumper': '檢查碰撞感測器（保險桿）有沒有被撞到，讓它復位；確認車和貨沒有受損。',
   foreign: '到 Port 旁檢查 FOUP 上方，拿掉手機、筆等異物。',
-  hand: '手動切換到需要的手：轉彎切下手、直行切上手（前、後車都不在彎道內才能換）。', hoavbl: '等機台端復歸、光閘淨空，HO_AVBL 恢復 ON。', auto: '最後「切自動」：系統檢查步驟都完成、各軸都在原點，天車就恢復運行（取放貨會重新做一次）。',
+  hand: '手動切換到需要的手：轉彎切下手、直行切上手（前、後車都不在彎道內才能換）。', auto: '最後「切自動」：系統檢查步驟都完成、各軸都在原點，天車就恢復運行（取放貨會重新做一次）。',
 };
+// 夾爪那一步：清貨放到機台上時要依序 防墜收合 → 捲揚下降到放貨位置 → 夾爪開極限，示範時照排除步驟上的按鈕一個一個按
+function tourClawAct() {
+  const v = tourV(), a = vAlarm(v);
+  if (a && v.carry && !a.portDrop && cargoMust(v, a)) {                    // 一定要清貨：選賦歸方式是可選的，導覽在這裡幫忙選清貨
+    const q = transferPort(v);
+    hmiAct(q && TRANSFERRING.includes(v.state) && !q.foup ? 'cargo:port' : 'cargo:cart');
+  }
+  if (!a || !a.portDrop || !v.carry) return hmiAct(v.carry ? 'claw:close' : 'claw:open');
+  const tick = () => {
+    const v = tourV(), a = v && vAlarm(v); if (!TOUR.on || !a || !a.portDrop || !v.carry) return;
+    if (!(v.man && Object.keys(v.man).some(k => v.man[k]))) { const b = $t('.rec li.cur .cg button'); if (b) hmiAct(b.dataset.a); }
+    setTimeout(tick, 500);
+  };
+  tick();
+}
 // 異常排除：依異常碼產生步驟（每一步都用操作介面上的按鈕）
 function recoverySteps() {
   const a = vAlarm(tourV()); if (!a) return [];
@@ -5811,8 +5901,8 @@ function recoverySteps() {
       wait: () => { const v = tourV(), out = !bogieInCurve(v).some(Boolean); if (v.man) v.man.jog = out ? 0 : Math.max(v.man.jog || 0, 1); return out; } });
     if (s === 'homeall') out.push({ t: '排除：選有／無 FOUP', x: '按「歸原點」之前，要先在它左邊的下拉選單選「有 FOUP」或「無 FOUP」。要跟夾爪上實際一樣：有貨賦歸選有 FOUP，清完貨（無貨賦歸）選無 FOUP。選錯會被擋下來，不能歸原點。', el: '#hmiFoup',
       act: { fn: () => { const v = tourV(); v.homeFoup = v.carry ? 'yes' : 'no'; renderHmi(); } }, wait: () => { const v = tourV(); return v.homeFoup === (v.carry ? 'yes' : 'no'); } });
-    out.push({ t: `排除：${STEP_TXT[s]}`, x: HMI_WHY[s], el: HMI_SEL[s],
-      act: s !== 'hoavbl', wait: () => s === 'online' ? !vAlarm(tourV()) && !tourV().manual : stepDone(tourV(), a, s) && !(tourV().man && Object.keys(tourV().man).length) && !tourV().homing });
+    out.push({ t: `排除：${STEP_TXT[s]}`, x: HMI_WHY[s], el: s === 'claw' ? '.rec li.cur button' : HMI_SEL[s],
+      act: s === 'claw' ? { fn: tourClawAct } : true, wait: () => s === 'online' ? !vAlarm(tourV()) && !tourV().manual : stepDone(tourV(), a, s) && !(tourV().man && Object.keys(tourV().man).length) && !tourV().homing });
   }
   return out;
 }
@@ -5846,7 +5936,7 @@ const CHAPTERS = [
   ] },
   { name: '2. 天車故障：用操作介面排除', steps: [
     { t: '天車故障停車', x: '我們跟隨一台正在開的天車，然後讓它發生「馬達過載（E-101）」。', pre: () => { closeCards(); closeHmi(); followPick(u => (u.state === 'toPick' || u.state === 'toDrop') && u.v > 0.5); },
-      el: '[data-alarm="vehicle"]',
+      el: '#alarmList',
       act: { fn: () => { const v = tourV(); const a = raiseAlarm('vehicle', ALARM_INFO.vehicle.find(i => i.code === 'E-101'), v, `天車 ${v.id}（${v.seg.name}）`, { autoFail: true }); v.fault = a; TOUR.ctx.a = a; openAlarmCard(a); } } },
     { t: '先自動復歸', x: '天車發生異常後，會先自己「自動復歸」：重試幾秒，成功就自己繼續跑，不用人處理。這次我們讓它失敗，看看人工復歸怎麼做。', el: '#alarmCard',
       wait: () => TOUR.ctx.a && TOUR.ctx.a.autoRecFailed },
@@ -5856,11 +5946,11 @@ const CHAPTERS = [
     { t: '快速操作畫面', x: '最上面大字是天車狀態（異常停止）。左邊是五個軸：走行、捲揚、側移、旋轉、夾爪，每一軸有伺服、位置、速度、異常碼。走行的異常碼紅色在閃，伺服也跳成 Off 了。', el: '.hquick .axt' },
     { t: '排除步驟', x: '右邊是這個異常碼的排除步驟，現在該做的那一步會亮黃色。照著做就好；按錯順序，下面的訊息列會提醒你。', el: '.rec' },
     { gen: recoverySteps },
-    { t: '完成！', x: '天車恢復運行了。<br>你也可以自己試：在面板按「天車故障停車」，再開操作介面，故意按錯順序看看會出現什麼提示。', el: '#followBar', pre: () => setTimeout(closeHmi, 1500) },
+    { t: '完成！', x: '天車恢復運行了。<br>你也可以自己試：在異常分頁勾「隨機自動發生」，等異常出現後開操作介面，故意按錯順序看看會出現什麼提示。', el: '#followBar', pre: () => setTimeout(closeHmi, 1500) },
   ] },
   { name: '3. 取放貨異常', steps: [
     { t: '取放貨異常', x: '這次讓「下一台開始夾取或放貨的天車」發生取放貨異常（夾爪、吊帶這類問題）。等一下就會有一台車停在半空中。', pre: () => { closeCards(); closeHmi(); setFollow(null); },
-      el: '[data-alarm="transfer"]', act: { fn: () => { pendingTransferFault = { autoFail: true }; log('下一台開始夾取／放貨的天車會發生取放貨異常'); } },
+      el: '#alarmList', act: { fn: () => { pendingTransferFault = { autoFail: true }; log('下一台開始夾取／放貨的天車會發生取放貨異常'); } },
       wait: () => alarms.some(a => a.type === 'transfer' && a.autoRecFailed) },
     { t: '找到那台車', x: '異常發生了，而且自動復歸失敗。吊帶和夾爪停在下面，可能還夾著 FOUP。我們直接開它的操作介面。', pre: () => { const a = alarms.find(a => a.type === 'transfer' && a.autoRecFailed) || alarms.find(a => a.type === 'transfer'); if (!a) return; TOUR.ctx.v = a.target; setFollow(a.target); openHmi(a.target, 'main'); }, el: '#hmi .big' },
     { gen: hmiIntroSteps },
@@ -5880,17 +5970,14 @@ const CHAPTERS = [
     { t: '切下線', x: '按「切下線」：天車不再接新任務（手上有任務會先做完），LED 變暗白色。', el: '#btnOnline', act: true, wait: () => tourV().offline },
     { t: '下保養指令', x: '下線的車才能按「送保養」。它會排進維修區，去離它最近、空著的捲揚機。', el: '#btnVehPm', act: true, wait: () => tourV().state === 'toMaint' || MAINT_STATES.includes(tourV().state) },
     { t: '前往維修區…', x: '天車開到維修 Bay，停在捲揚機那一段活動軌道上。（這段先把模擬加速到 6 倍）', el: '#followBar', pre: () => { const s = $t('#speed'); s.value = 6; s.dispatchEvent(new Event('input')); }, wait: () => MAINT_STATES.includes(tourV().state) },
-    { t: '捲揚機下降', x: '捲揚機用四條鏈條，把<b>天車連同那一段軌道</b>一起慢慢放到地面（頂上黃燈閃）。這時那段軌道是斷的，所以一台捲揚機一次只能修一台。', el: '#followBar', wait: () => tourV().state === 'repair' },
+    { t: '捲揚機下降', x: '捲揚機用兩側的齒形皮帶，把<b>天車連同那一段軌道</b>一起慢慢放到地面（頂上黃燈閃）。這時那段軌道是斷的，所以一台捲揚機一次只能修一台。', el: '#followBar', wait: () => tourV().state === 'repair' },
     { t: '地面維修', x: '天車降到地面，人員站在地上就能檢修（頭上的牌子在倒數）。修好以後捲揚機會升回去，把軌道接回去。', el: () => $t('#maintInfo').closest('.maintBox'), wait: () => tourV().state === 'idle' && !tourV().lift },
     { t: '切上線', x: '保養完回到軌道，但還是「下線」狀態，要人員確認沒問題再「切上線」，才會開始接任務。', el: '#btnOnline', act: true, pre: () => { const s = $t('#speed'); s.value = 3; s.dispatchEvent(new Event('input')); }, wait: () => !tourV().offline },
     { t: '完成！', x: '這台車回到線上接任務了。這章結束。', el: '#followBar' },
   ] },
-  { name: '6. 無線 AP 與 AP 斷線', steps: [
+  { name: '6. 無線 AP 與漫遊', steps: [
     { t: '顯示無線網路', x: '勾「顯示無線網路」：地上的圓圈是天花板每台 AP 的訊號範圍，每台天車拉一條線到它連著的 AP（線的顏色＝哪一台 AP）。', pre: () => { closeCards(); closeHmi(); setFollow(null); resetView(); }, el: () => $t('#showComm').closest('label'), act: { fn: () => { if (!$t('#showComm').checked) $t('#showComm').click(); } } },
-    { t: '漫遊（換 AP）', x: '天車不是互相組 Mesh，而是連附近的固定 AP。開遠了、旁邊有更近的 AP，就切過去（漫遊），只要零點幾秒。面板上有累計的漫遊次數。', el: '.commBox' },
-    { t: 'AP 斷線', x: '讓一台 AP 斷線看看。', el: '[data-alarm="ap"]', act: { fn: () => { const a = raiseApDown(); TOUR.ctx.ap = a; openAlarmCard(a); focusAlarm(a); } } },
-    { t: '影響', x: '斷線的 AP 燈號變紅、範圍圈變紅。原本連它的車會漫遊到隔壁 AP；隔壁也收不到的角落，天車會「通訊中斷」（頭上紅色記號）：手上的指令照做，但收不到新指令、做完也回報不出去。', el: '#alarmCard' },
-    { t: '修好 AP', x: 'AP 修好復歸以後，通訊中斷的車會恢復連線並「補回報」。這章結束，全部導覽也都看完了！', el: '#acClear', act: true },
+    { t: '漫遊（換 AP）', x: '天車不是互相組 Mesh，而是連附近的固定 AP。開遠了、旁邊有更近的 AP，就切過去（漫遊），只要零點幾秒。面板上有累計的漫遊次數。這章結束，全部導覽也都看完了！', el: '.commBox' },
   ] },
 ];
 
@@ -6030,8 +6117,6 @@ const BENCH_SCENARIOS = {
   normal: { name: '正常運作', desc: '目前的設定（56 台車、加工時間 1500 秒）' },
   fewer: { name: '天車較少', desc: '只有 36 台車：車不夠用，派車方式的差別會比較明顯' },
   peak: { name: '任務尖峰', desc: '加工時間縮短成 600 秒：搬運需求大增' },
-  host: { name: '派車系統當機', desc: '每小時第 20 分鐘起，派車控制系統（OCS）當機 5 分鐘' },
-  apstorm: { name: 'AP／閘道器連續斷線', desc: '每 10 分鐘有 2 台 AP（Mesh 模式是閘道器）斷線 5 分鐘' },
   jam: { name: '天車故障擋路', desc: '每 20 分鐘有一台在主幹線上行駛的車故障（自動復歸失敗），擋路 10 分鐘，後面塞車' },
 };
 const BENCH_COMBOS = [['ap', 'central', '固定 AP＋中央派車'], ['ap', 'auto', '固定 AP＋自主接任務'], ['mesh', 'central', 'Mesh＋中央派車'], ['mesh', 'auto', 'Mesh＋自主接任務']];
@@ -6047,24 +6132,21 @@ function benchRun() {
   autoAlarm = P.alarms; autoAlarmT = 60;
   const END = BENCH_WARMUP + P.hours * 3600, dt = 0.04;
   let dispT = 0, measuring = false, c0 = 0, w0 = null, cyc0 = null;
-  const M = { lostSec: 0, faultSec: 0, hostSec: 0, alarms: {}, maxWait: 0, stuckSec: 0 };
+  const M = { lostSec: 0, faultSec: 0, alarms: {}, maxWait: 0, stuckSec: 0 };
   const alarmSeen = new Set();
   function step() {
     simTime += dt; stepPorts(dt); stepVehicles(dt); commTick(dt); hmiTick(dt); alarmTick(dt);
     dispT += dt; if (dispT >= 0.5) { dispT = 0; dispatch(); }
     // 情境事件
-    if (P.scen === 'host') { const m = simTime % 3600; if (m >= 1200 && m < 1200 + dt && !hostDown) { const a = raiseHostDown(null, {}); if (a) a.autoClearAt = simTime + 300; } }
     if (P.scen === 'jam' && simTime % 1200 < dt && simTime > 1) {
       const v = vehicles.filter(u => !u.fault && u.seg.kind === 'main' && u.v > 1).sort((a, b) => rndA() - 0.5)[0];
       if (v) { const a = raiseAlarm('vehicle', ALARM_INFO.vehicle[0], v, `天車 ${v.id}（${v.seg.name}）`, { autoFail: true }); v.fault = a; a.autoClearAt = simTime + 600; }
     }
-    if (P.scen === 'apstorm' && simTime % 600 < dt) for (let k = 0; k < 2; k++) { const a = raiseApDown(null, {}); if (a) a.autoClearAt = simTime + 300; }
     if (!measuring && simTime >= BENCH_WARMUP) {
       measuring = true; c0 = completed; M.full0 = apFullCount; w0 = waitByPri.map(x => [...x]); cyc0 = cycleByPri.map(x => [...x]); benchWaits = []; benchLost = 0;
     }
     if (measuring) {
       for (const v of vehicles) { if (v.noComm) M.lostSec += dt; if (v.fault) M.faultSec += dt; }
-      if (hostDown) M.hostSec += dt;
       for (const a of alarms) if (!alarmSeen.has(a)) { alarmSeen.add(a); M.alarms[a.type] = (M.alarms[a.type] || 0) + 1; }
     }
   }
@@ -6080,7 +6162,7 @@ function benchRun() {
       tph: (completed - c0) / hrs, wait: sum(waitByPri, w0) / Math.max(1, cnt(waitByPri, w0)), waitPri: pri,
       p95: ws.length ? ws[Math.floor(ws.length * 0.95)] : 0, maxWait: ws.length ? ws[ws.length - 1] : 0,
       cycle: sum(cycleByPri, cyc0) / Math.max(1, cnt(cycleByPri, cyc0)), backlog: jobs.filter(j => !j.vehicle).length,
-      lostEvents: benchLost, lostMin: M.lostSec / 60, faultMin: M.faultSec / 60, hostMin: M.hostSec / 60, alarms: M.alarms,
+      lostEvents: benchLost, lostMin: M.lostSec / 60, faultMin: M.faultSec / 60, alarms: M.alarms,
       vehicles: vehicles.length, fullLost: apFullCount - M.full0,
     } });
   }
@@ -7132,24 +7214,15 @@ function e84DemoWave(cv) {
   });
 }
 
-// ---------- 3D：兩顆 PIO 的燈號和中間的紅外光束（每幀，main.js 呼叫） ----------
-//   Load Port 端：綠＝HO_AVBL ON 待命、紅閃＝OFF；交握中兩顆都青色閃，訊號一變就亮一下，中間畫一道光束
-const pioBeams = [], _pioA = new THREE.Vector3();
-function pioBeam(i) {
-  if (!pioBeams[i]) {
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1, 12, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
-    m.frustumCulled = false; scene.add(m); pioBeams[i] = m;
-  }
-  return pioBeams[i];
-}
+// ---------- 3D：機台端 PIO 的燈號（每幀，main.js 呼叫） ----------
+//   Load Port 端：綠＝HO_AVBL ON 待命、紅閃＝OFF；交握中青色閃，訊號一變就亮一下
+//   天車端 PIO 在夾爪單元裡面看不到，也不畫兩顆之間的光束
 function pioVisuals(t) {
   const blink = 0.5 + 0.5 * Math.sin(t * 16);
   for (const p of ports) if (p.pioLed) {
     const ok = hoAvbl(p); setLed(p.pioLed, ok ? C.green : C.red, ok ? 0.55 : 0.3 + 1.2 * blink);
     if (p.pio3) { setLed(p.pio3[0], C.red, 1.3); setLed(p.pio3[1], C.red, ok ? 1.3 : 0); setLed(p.pio3[2], C.red, 0); }   // READY：交握時收到 TR_REQ 才亮（下面天車迴圈設定）
   }
-  let n = 0;
   for (const v of vehicles) {
     let on = false;
     if (v.job && v.state !== 'guardClose' && TRANSFERRING.includes(v.state)) {
@@ -7163,20 +7236,11 @@ function pioVisuals(t) {
           v.pioFlash = Math.max(0, (v.pioFlash || 0) - 0.035);
           setLed(p.pioLed, C.cyan, 0.7 + 0.5 * blink + 1.6 * v.pioFlash);
           if (p.pio3) setLed(p.pio3[2], C.red, S.READY ? 1.3 : 0);
-          if (v.group.visible !== false) {
-            v.group.localToWorld(_pioA.set(PIO_X, VPIO.y - 0.006, VPIO.z));
-            const b = pioBeam(n++), len = _pioA.distanceTo(p.pioPos);
-            b.position.copy(_pioA).add(p.pioPos).multiplyScalar(0.5); b.scale.set(1 + v.pioFlash * 1.5, len, 1 + v.pioFlash * 1.5);
-            b.quaternion.setFromUnitVectors(THREE.Object3D.DefaultUp, _pioA.clone().sub(p.pioPos).normalize());
-            b.material.opacity = 0.25 + 0.25 * blink + 0.5 * v.pioFlash; b.visible = true;
-          }
         }
       }
     }
-    if (v.pioMat) { v.pioMat.emissive.copy(on ? C.cyan : C.off); v.pioMat.emissiveIntensity = on ? (0.6 + 0.4 * blink) * (1 + 1.5 * (v.pioFlash || 0)) : 0; }
     if (!on) v.pioKey = null;
   }
-  for (let i = n; i < pioBeams.length; i++) pioBeams[i].visible = false;
 }
 
 ;
@@ -7357,7 +7421,7 @@ function loop(now) {
     }
   }
   if (e84Demo) e84DemoTick();
-  pioVisuals(clock.elapsedTime);                                   // E84 PIO 燈號、光束（要在 updateVisuals 前，燈號一起寫回）
+  pioVisuals(clock.elapsedTime);                                   // 機台端 E84 PIO 燈號（要在 updateVisuals 前，燈號一起寫回）
   updateVisuals(clock.elapsedTime);
   alarmTick(paused ? 0 : dt * speed);
   updateLabelLod(dt);

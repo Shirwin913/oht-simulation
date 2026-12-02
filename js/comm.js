@@ -1,4 +1,4 @@
-// comm.js — 天車和控制系統（OCS）之間的無線通訊：天花板上的固定 AP、天車邊開邊漫遊（換 AP）、AP 斷線
+// comm.js — 天車和控制系統（OCS）之間的無線通訊：天花板上的固定 AP、天車邊開邊漫遊（換 AP）
 //
 // 架構（一般 OHT 的做法）：AP 固定掛在天花板、用有線網路接回控制系統；天車不互相組 Mesh，
 // 而是一直連著附近的 AP，訊號變弱就切到比較近的另一台 AP（漫遊）。
@@ -105,7 +105,6 @@ function commTick(dt) {
     if (!b) { if (dCur <= AP_RANGE) continue; if (!v.noComm) lostComm(v, full ? 'full' : 'range'); continue; }   // 收不到 AP，或收得到但都滿了
     if (v.noComm) { if (bd <= AP_RANGE - 1.5) { v.ap = b; apLoad.set(b, loadOf(b) + 1); reconnect(v); } continue; }   // 訊號要夠好才算恢復（避免在邊界一直斷斷續續）
     if (b !== v.ap && (dCur > AP_RANGE || bd < dCur - ROAM_GAIN)) {               // 漫遊：換到比較近的 AP
-      if (v.ap && v.ap.down) { const a = alarms.find(x => x.target === v.ap); if (a) a.roamed = (a.roamed || 0) + 1; }
       if (v.ap) apLoad.set(v.ap, loadOf(v.ap) - 1); apLoad.set(b, loadOf(b) + 1);
       v.nextAp = b; v.ap = null; v.handover = HANDOVER_TIME;
     }
@@ -114,7 +113,6 @@ function commTick(dt) {
 function lostComm(v, why) {
   benchLost++; if (why === 'full') apFullCount++;
   v.noComm = true; v.ap = null; noCommMark(v, true);
-  const a = alarms.find(x => x.type === 'ap'); if (a) a.lost = (a.lost || 0) + 1;
   v.lostAt = simTime; v.lostLogged = false;
   if (COMM_MODE !== 'mesh') { v.lostLogged = true; log(`📶✕ ${v.id} 通訊中斷（${why === 'full' ? `附近的 AP 連線數都滿了，上限 ${AP_CAP} 台` : '附近沒有可用的 AP'}）${v.job ? '：手上的指令照做，但收不到新指令' : ''}`); }
 }
@@ -203,7 +201,6 @@ function meshTick(step) {
     const good = hop[i] > 0 && lat[i] <= LAT_MAX;
     if (good) {
       ok++; sum += hop[i]; mx = Math.max(mx, hop[i]); latSum += lat[i]; latMax = Math.max(latMax, lat[i]);
-      if (v.ap !== root[i] && v.ap && v.ap.down) { const a = alarms.find(x => x.target === v.ap); if (a) a.roamed = (a.roamed || 0) + 1; }
       v.ap = root[i]; v.lostT = 0; if (v.noComm) reconnect(v);
     } else {
       const why = hop[i] > 0 ? 'latency' : full[i] ? 'full' : 'range';
@@ -219,7 +216,6 @@ function meshTick(step) {
 }
 function setCommMode(m) {
   if (m === COMM_MODE) return;
-  for (const a of alarms.slice()) if (a.type === 'ap') clearAlarm(a);   // 換通訊方式：原本的 AP／閘道器異常先復歸
   COMM_MODE = m;
   vehicles.forEach(v => { v.ap = null; v.handover = 0; v.nextAp = null; v.lostT = 0; v.meshHops = -1; });
   if (m === 'ap') vehicles.forEach(v => { const [b] = bestAp(v); if (b) { v.ap = b; if (v.noComm) reconnect(v); } });
@@ -282,31 +278,4 @@ function updateCommVisuals(t) {
   commLines.geometry.attributes.position.needsUpdate = commLines.geometry.attributes.color.needsUpdate = true;
 }
 
-// ---------- 異常：AP 斷線 ----------
-function raiseApDown(ap, opts) {
-  if (!ap) {
-    // 挑一台有車連著的 AP（比較看得到影響）；Mesh 模式挑閘道器
-    const cand = (COMM_MODE === 'mesh' ? gws : aps).filter(a => !a.down);
-    const busy = cand.filter(a => vehicles.some(v => v.ap === a));
-    ap = pickA(busy.length ? busy : cand);
-  }
-  if (!ap) return null;
-  const a = raiseAlarm('ap', ap.mesh ? GW_INFO : pickInfo('ap'), ap, `${ap.id}（${ap.zone.name} 區天花板）`, opts);
-  ap.down = a; a.roamed = 0; a.lost = 0;
-  return a;
-}
-const GW_INFO = { code: 'N-503', title: 'Mesh 閘道器斷線',
-  what: '一台 Mesh 閘道器（天車網狀網路接回控制系統的出口）斷線了。',
-  impact: '原本經過它的天車會自動改走別條路：透過旁邊的天車一跳一跳轉送到其他閘道器（自我修復）。附近天車夠多就幾乎沒影響；車子少、離其他閘道器又遠的地方，天車會連不上而通訊中斷。',
-  steps: ['在監控畫面看哪些車改走其他閘道器、哪些車斷線', '通知 IT 檢查閘道器的網路和電源', '修好後確認天車重新經過這台閘道器連線'] };
-function apImpact(a) {
-  if (a.target.mesh) {
-    const lost = vehicles.filter(v => v.noComm);
-    return [`改走其他閘道器的天車：${a.roamed} 次`, `現在通訊中斷的天車：${lost.length} 台${lost.length ? `（${lost.map(v => v.id).join('、')}）` : ''}`,
-      `Mesh 平均 ${meshStat.avgHop.toFixed(1)} 跳、最多 ${meshStat.maxHop} 跳`, '天車越密，可以轉送的路越多；空車休息在軌道上也能幫忙轉送'];
-  }
-  const ap = a.target;
-  const lost = vehicles.filter(v => v.noComm), unrep = lost.reduce((s, v) => s + (v.unreported || 0), 0);
-  return [`漫遊到其他 AP 的天車：${a.roamed} 次`, `現在通訊中斷的天車：${lost.length} 台${lost.length ? `（${lost.map(v => v.id).join('、')}）` : ''}`,
-    `做完了、還沒回報的搬運：${unrep} 筆`, `這台 AP 範圍內的天車都會先試著連隔壁的 AP；隔壁也收不到的角落才會斷線`];
-}
+// AP／閘道器斷線是 IT 網路的範圍，不屬於 CIM，所以不做成異常

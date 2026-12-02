@@ -14,20 +14,35 @@ function closeCards() { if (openAlarm) closeAlarmCard(); if (maintCardOpen) clos
 const HMI_SEL = { manual: '[data-a="manual"]', clear: '.aclr', 'servo:walk': '[data-a="servo:walk:on"]', 'servo:hoist': '[data-a="servo:hoist:on"]',
   'jog:walk': '[data-hold="walk:1"]', claw: '[data-a="claw:open"]', 'home:hoist': '[data-a="home:hoist"]', 'home:shift': '[data-a="home:shift"]',
   confirm: '.rec [data-a="confirm"]', release: '.estop', auto: '[data-a="auto"]',
-  cargo: '.rec [data-a^="cargo:"]', homeall: '[data-a="home:all"]', online: '[data-a="online"]', hand: '.rec [data-a="hand:need"]', hoavbl: '.rec', foreign: '.rec [data-a="foreign"]', reboot: '.rec [data-a="reboot"]',
+  cargo: '.rec [data-a^="cargo:"]', homeall: '[data-a="home:all"]', online: '[data-a="online"]', hand: '.rec [data-a="hand:need"]', foreign: '.rec [data-a="foreign"]', reboot: '.rec [data-a="reboot"]',
   'chk:wheel': '.rec [data-a="chk:wheel"]', 'chk:cover': '.rec [data-a="chk:cover"]', 'chk:bumper': '.rec [data-a="chk:bumper"]' };
 const HMI_WHY = {
   manual: '異常排除一定先切「手動」：天車就不會被系統自動叫走，人員才能安全操作。', clear: '按畫面下方紅色的「警報清除」：清掉異常碼，天車同時切成手動，人員才能安全操作各軸（異常碼不清，伺服、各軸都不能動）。',
   'servo:walk': '馬達過載時走行伺服會跳脫（Off），清完警報要再把走行「伺服 On」。', 'servo:hoist': '吊帶異常時捲揚伺服跳脫了，要先把捲揚「伺服 On」，捲揚才能動。',
-  'jog:walk': '讀不到條碼，天車不知道自己在哪。手動往前「寸動」一小段，讓讀碼器重新讀到條碼。', claw: '夾爪「開」，人員確認 FOUP 有放正。',
+  'jog:walk': '讀不到條碼，天車不知道自己在哪。手動往前「寸動」一小段，讓讀碼器重新讀到條碼。', claw: '夾爪依賦歸方式切換：無貨賦歸切到「開極限」，有貨賦歸確認在「閉極限」（FOUP 夾牢）。選了「清貨放到機台上」的話，要人員自己操作：防墜收合 → 捲揚下降到放貨位置（FOUP 坐到 Port 上）→ 夾爪開極限，之後再捲揚回原點。',
   'home:hoist': '捲揚「原點」：把吊帶和夾爪收回車上。', 'home:shift': '側移「原點」：把滑台收回車子正中間。', confirm: '先確認前方軌道上沒有人員、工具或掉落物，再往下做。',
   release: '把緊急停止解除。',
   cargo: '選賦歸方式：先看紀錄——要上機的貨（放貨）就清貨放到機台上、無貨賦歸；要夾走的貨（取貨）就有貨賦歸，把貨帶走。這裡示範第一個選項。',
   homeall: '按「歸原點」：所有機構依序做一次原點校正，等「原點成功」。', online: '原點成功後「切上線」：天車恢復自動、重新接任務。',
   'chk:wheel': '到現場檢查走行輪：有沒有磨損、卡異物，軌道面有沒有油污或掉落物。', 'chk:cover': '確認天車外殼／維修蓋蓋好、鎖扣扣好。', 'chk:bumper': '檢查碰撞感測器（保險桿）有沒有被撞到，讓它復位；確認車和貨沒有受損。',
   foreign: '到 Port 旁檢查 FOUP 上方，拿掉手機、筆等異物。',
-  hand: '手動切換到需要的手：轉彎切下手、直行切上手（前、後車都不在彎道內才能換）。', hoavbl: '等機台端復歸、光閘淨空，HO_AVBL 恢復 ON。', auto: '最後「切自動」：系統檢查步驟都完成、各軸都在原點，天車就恢復運行（取放貨會重新做一次）。',
+  hand: '手動切換到需要的手：轉彎切下手、直行切上手（前、後車都不在彎道內才能換）。', auto: '最後「切自動」：系統檢查步驟都完成、各軸都在原點，天車就恢復運行（取放貨會重新做一次）。',
 };
+// 夾爪那一步：清貨放到機台上時要依序 防墜收合 → 捲揚下降到放貨位置 → 夾爪開極限，示範時照排除步驟上的按鈕一個一個按
+function tourClawAct() {
+  const v = tourV(), a = vAlarm(v);
+  if (a && v.carry && !a.portDrop && cargoMust(v, a)) {                    // 一定要清貨：選賦歸方式是可選的，導覽在這裡幫忙選清貨
+    const q = transferPort(v);
+    hmiAct(q && TRANSFERRING.includes(v.state) && !q.foup ? 'cargo:port' : 'cargo:cart');
+  }
+  if (!a || !a.portDrop || !v.carry) return hmiAct(v.carry ? 'claw:close' : 'claw:open');
+  const tick = () => {
+    const v = tourV(), a = v && vAlarm(v); if (!TOUR.on || !a || !a.portDrop || !v.carry) return;
+    if (!(v.man && Object.keys(v.man).some(k => v.man[k]))) { const b = $t('.rec li.cur .cg button'); if (b) hmiAct(b.dataset.a); }
+    setTimeout(tick, 500);
+  };
+  tick();
+}
 // 異常排除：依異常碼產生步驟（每一步都用操作介面上的按鈕）
 function recoverySteps() {
   const a = vAlarm(tourV()); if (!a) return [];
@@ -39,8 +54,8 @@ function recoverySteps() {
       wait: () => { const v = tourV(), out = !bogieInCurve(v).some(Boolean); if (v.man) v.man.jog = out ? 0 : Math.max(v.man.jog || 0, 1); return out; } });
     if (s === 'homeall') out.push({ t: '排除：選有／無 FOUP', x: '按「歸原點」之前，要先在它左邊的下拉選單選「有 FOUP」或「無 FOUP」。要跟夾爪上實際一樣：有貨賦歸選有 FOUP，清完貨（無貨賦歸）選無 FOUP。選錯會被擋下來，不能歸原點。', el: '#hmiFoup',
       act: { fn: () => { const v = tourV(); v.homeFoup = v.carry ? 'yes' : 'no'; renderHmi(); } }, wait: () => { const v = tourV(); return v.homeFoup === (v.carry ? 'yes' : 'no'); } });
-    out.push({ t: `排除：${STEP_TXT[s]}`, x: HMI_WHY[s], el: HMI_SEL[s],
-      act: s !== 'hoavbl', wait: () => s === 'online' ? !vAlarm(tourV()) && !tourV().manual : stepDone(tourV(), a, s) && !(tourV().man && Object.keys(tourV().man).length) && !tourV().homing });
+    out.push({ t: `排除：${STEP_TXT[s]}`, x: HMI_WHY[s], el: s === 'claw' ? '.rec li.cur button' : HMI_SEL[s],
+      act: s === 'claw' ? { fn: tourClawAct } : true, wait: () => s === 'online' ? !vAlarm(tourV()) && !tourV().manual : stepDone(tourV(), a, s) && !(tourV().man && Object.keys(tourV().man).length) && !tourV().homing });
   }
   return out;
 }
@@ -74,7 +89,7 @@ const CHAPTERS = [
   ] },
   { name: '2. 天車故障：用操作介面排除', steps: [
     { t: '天車故障停車', x: '我們跟隨一台正在開的天車，然後讓它發生「馬達過載（E-101）」。', pre: () => { closeCards(); closeHmi(); followPick(u => (u.state === 'toPick' || u.state === 'toDrop') && u.v > 0.5); },
-      el: '[data-alarm="vehicle"]',
+      el: '#alarmList',
       act: { fn: () => { const v = tourV(); const a = raiseAlarm('vehicle', ALARM_INFO.vehicle.find(i => i.code === 'E-101'), v, `天車 ${v.id}（${v.seg.name}）`, { autoFail: true }); v.fault = a; TOUR.ctx.a = a; openAlarmCard(a); } } },
     { t: '先自動復歸', x: '天車發生異常後，會先自己「自動復歸」：重試幾秒，成功就自己繼續跑，不用人處理。這次我們讓它失敗，看看人工復歸怎麼做。', el: '#alarmCard',
       wait: () => TOUR.ctx.a && TOUR.ctx.a.autoRecFailed },
@@ -84,11 +99,11 @@ const CHAPTERS = [
     { t: '快速操作畫面', x: '最上面大字是天車狀態（異常停止）。左邊是五個軸：走行、捲揚、側移、旋轉、夾爪，每一軸有伺服、位置、速度、異常碼。走行的異常碼紅色在閃，伺服也跳成 Off 了。', el: '.hquick .axt' },
     { t: '排除步驟', x: '右邊是這個異常碼的排除步驟，現在該做的那一步會亮黃色。照著做就好；按錯順序，下面的訊息列會提醒你。', el: '.rec' },
     { gen: recoverySteps },
-    { t: '完成！', x: '天車恢復運行了。<br>你也可以自己試：在面板按「天車故障停車」，再開操作介面，故意按錯順序看看會出現什麼提示。', el: '#followBar', pre: () => setTimeout(closeHmi, 1500) },
+    { t: '完成！', x: '天車恢復運行了。<br>你也可以自己試：在異常分頁勾「隨機自動發生」，等異常出現後開操作介面，故意按錯順序看看會出現什麼提示。', el: '#followBar', pre: () => setTimeout(closeHmi, 1500) },
   ] },
   { name: '3. 取放貨異常', steps: [
     { t: '取放貨異常', x: '這次讓「下一台開始夾取或放貨的天車」發生取放貨異常（夾爪、吊帶這類問題）。等一下就會有一台車停在半空中。', pre: () => { closeCards(); closeHmi(); setFollow(null); },
-      el: '[data-alarm="transfer"]', act: { fn: () => { pendingTransferFault = { autoFail: true }; log('下一台開始夾取／放貨的天車會發生取放貨異常'); } },
+      el: '#alarmList', act: { fn: () => { pendingTransferFault = { autoFail: true }; log('下一台開始夾取／放貨的天車會發生取放貨異常'); } },
       wait: () => alarms.some(a => a.type === 'transfer' && a.autoRecFailed) },
     { t: '找到那台車', x: '異常發生了，而且自動復歸失敗。吊帶和夾爪停在下面，可能還夾著 FOUP。我們直接開它的操作介面。', pre: () => { const a = alarms.find(a => a.type === 'transfer' && a.autoRecFailed) || alarms.find(a => a.type === 'transfer'); if (!a) return; TOUR.ctx.v = a.target; setFollow(a.target); openHmi(a.target, 'main'); }, el: '#hmi .big' },
     { gen: hmiIntroSteps },
@@ -108,17 +123,14 @@ const CHAPTERS = [
     { t: '切下線', x: '按「切下線」：天車不再接新任務（手上有任務會先做完），LED 變暗白色。', el: '#btnOnline', act: true, wait: () => tourV().offline },
     { t: '下保養指令', x: '下線的車才能按「送保養」。它會排進維修區，去離它最近、空著的捲揚機。', el: '#btnVehPm', act: true, wait: () => tourV().state === 'toMaint' || MAINT_STATES.includes(tourV().state) },
     { t: '前往維修區…', x: '天車開到維修 Bay，停在捲揚機那一段活動軌道上。（這段先把模擬加速到 6 倍）', el: '#followBar', pre: () => { const s = $t('#speed'); s.value = 6; s.dispatchEvent(new Event('input')); }, wait: () => MAINT_STATES.includes(tourV().state) },
-    { t: '捲揚機下降', x: '捲揚機用四條鏈條，把<b>天車連同那一段軌道</b>一起慢慢放到地面（頂上黃燈閃）。這時那段軌道是斷的，所以一台捲揚機一次只能修一台。', el: '#followBar', wait: () => tourV().state === 'repair' },
+    { t: '捲揚機下降', x: '捲揚機用兩側的齒形皮帶，把<b>天車連同那一段軌道</b>一起慢慢放到地面（頂上黃燈閃）。這時那段軌道是斷的，所以一台捲揚機一次只能修一台。', el: '#followBar', wait: () => tourV().state === 'repair' },
     { t: '地面維修', x: '天車降到地面，人員站在地上就能檢修（頭上的牌子在倒數）。修好以後捲揚機會升回去，把軌道接回去。', el: () => $t('#maintInfo').closest('.maintBox'), wait: () => tourV().state === 'idle' && !tourV().lift },
     { t: '切上線', x: '保養完回到軌道，但還是「下線」狀態，要人員確認沒問題再「切上線」，才會開始接任務。', el: '#btnOnline', act: true, pre: () => { const s = $t('#speed'); s.value = 3; s.dispatchEvent(new Event('input')); }, wait: () => !tourV().offline },
     { t: '完成！', x: '這台車回到線上接任務了。這章結束。', el: '#followBar' },
   ] },
-  { name: '6. 無線 AP 與 AP 斷線', steps: [
+  { name: '6. 無線 AP 與漫遊', steps: [
     { t: '顯示無線網路', x: '勾「顯示無線網路」：地上的圓圈是天花板每台 AP 的訊號範圍，每台天車拉一條線到它連著的 AP（線的顏色＝哪一台 AP）。', pre: () => { closeCards(); closeHmi(); setFollow(null); resetView(); }, el: () => $t('#showComm').closest('label'), act: { fn: () => { if (!$t('#showComm').checked) $t('#showComm').click(); } } },
-    { t: '漫遊（換 AP）', x: '天車不是互相組 Mesh，而是連附近的固定 AP。開遠了、旁邊有更近的 AP，就切過去（漫遊），只要零點幾秒。面板上有累計的漫遊次數。', el: '.commBox' },
-    { t: 'AP 斷線', x: '讓一台 AP 斷線看看。', el: '[data-alarm="ap"]', act: { fn: () => { const a = raiseApDown(); TOUR.ctx.ap = a; openAlarmCard(a); focusAlarm(a); } } },
-    { t: '影響', x: '斷線的 AP 燈號變紅、範圍圈變紅。原本連它的車會漫遊到隔壁 AP；隔壁也收不到的角落，天車會「通訊中斷」（頭上紅色記號）：手上的指令照做，但收不到新指令、做完也回報不出去。', el: '#alarmCard' },
-    { t: '修好 AP', x: 'AP 修好復歸以後，通訊中斷的車會恢復連線並「補回報」。這章結束，全部導覽也都看完了！', el: '#acClear', act: true },
+    { t: '漫遊（換 AP）', x: '天車不是互相組 Mesh，而是連附近的固定 AP。開遠了、旁邊有更近的 AP，就切過去（漫遊），只要零點幾秒。面板上有累計的漫遊次數。這章結束，全部導覽也都看完了！', el: '.commBox' },
   ] },
 ];
 

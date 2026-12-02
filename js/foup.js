@@ -10,6 +10,34 @@ function foupShape(w, d, rf, rb) {
   s.lineTo(x0 + rb, y1); s.quadraticCurveTo(x0, y1, x0, y1 - rb);
   s.lineTo(x0, y0 + rb); s.quadraticCurveTo(x0, y0, x0 + rb, y0); return s;
 }
+// 握把握持帶的局部座標：t＝沿握把方向、n＝離開外殼往外（側面 k）、b＝握持帶的寬度方向
+function bandFrame(curve, k, u) {
+  const t = curve.getTangentAt(u), b = new THREE.Vector3().crossVectors(t, new THREE.Vector3(0, 0, k)).normalize();
+  return { t, b, n: new THREE.Vector3().crossVectors(b, t).normalize() };
+}
+// 沿曲線掃出一條扁平長方形斷面的帶子（寬度可沿路變化 width(u)、厚度 th），兩端封口；面的方向逐片檢查，不會有翻面看不到的面
+function gripBand(curve, k, segs, width, th) {
+  const pos = [], rings = [];
+  for (let i = 0; i <= segs; i++) {
+    const u = i / segs, p = curve.getPointAt(u), f = bandFrame(curve, k, u), w = width(u) / 2;
+    rings.push({ f, c: [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sb, sn]) => p.clone().addScaledVector(f.b, sb * w).addScaledVector(f.n, sn * th / 2)) });
+  }
+  const tri = (a, b, c, want) => {
+    const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+    (n.dot(want) < 0 ? [a, c, b] : [a, b, c]).forEach(v => pos.push(v.x, v.y, v.z));
+  };
+  for (let i = 0; i < segs; i++) {
+    const A = rings[i], B = rings[i + 1];
+    for (let j = 0; j < 4; j++) {
+      const j2 = (j + 1) % 4, f = A.f;
+      const want = [f.n.clone().negate(), f.b, f.n, f.b.clone().negate()][j];   // 0-1 底面（貼外殼那面）、1-2 側、2-3 外面、3-0 側
+      tri(A.c[j], A.c[j2], B.c[j2], want); tri(A.c[j], B.c[j2], B.c[j], want);
+    }
+  }
+  [[rings[0], -1], [rings[segs], 1]].forEach(([R, s]) => { const want = R.f.t.clone().multiplyScalar(s); tri(R.c[0], R.c[1], R.c[2], want); tri(R.c[0], R.c[2], R.c[3], want); });
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return smoothNormals(g, 40);
+}
 const FG = (() => {
   const shell = new THREE.ExtrudeGeometry(foupShape(0.62, 0.64, 0.035, 0.22),
     { depth: 0.46, bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.018, bevelSegments: 3, curveSegments: 12 });
@@ -44,15 +72,27 @@ const FG = (() => {
     solidB.add(smoothNormals(floor,60),0x34383c,null,0,0,0);
     // 圓滑連續的底緣，不設外露齒塊。
     [-1,1].forEach(k => {
-      // 參考照片的寬版格柵握把：上段握持面寬，下段收成 S 形支臂。
-      // 握把最外緣離中心約 0.49 m：NTB 鐵架 FOUP 間距 1.0 m、STB 1.15 m，相鄰 FOUP 的握把才不會插在一起
-      const gripCurve=new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-.10,.535,k*.009),new THREE.Vector3(-.105,.52,k*.071),new THREE.Vector3(-.11,.47,k*.12),new THREE.Vector3(-.10,.37,k*.128),new THREE.Vector3(-.085,.265,k*.12),new THREE.Vector3(-.07,.205,k*.071),new THREE.Vector3(-.065,.19,k*.009)
-      ]);
-      const grip=new THREE.TubeGeometry(gripCurve,Q.tl,.032,Q.tr,false);
-      grip.scale(1,1,.78);grip.translate(0,0,k*.335);
-      solidB.add(grip,0x25292c,null,0,0,0);
-      [0,1].forEach(t=>{const q=gripCurve.getPoint(t);const end=new THREE.SphereGeometry(.041,Q.sw,Q.sh);end.scale(1,.9,.65);solidB.add(end,0x2b3034,null,q.x,q.y,k*.344);});
+      // 側面手提握把（照實物照片）：底部兩根圓柱立在底座邊緣，往上接一條寬扁的握持帶，
+      //   S 形斜斜往前上方爬（離外殼留手指空間），表面有方格防滑凸點，頂端用一個圓座固定在外殼上。
+      // 握把最外緣離中心約 0.42 m：NTB 鐵架 FOUP 間距 1.0 m、STB 1.15 m，相鄰 FOUP 的握把不會插在一起
+      const HX=.07;                                                     // 整支握把往門那側（+x）偏：照片裡握把頂端靠近前門框
+      const pts=[[-.172,.118,.366],[-.165,.19,.39],[-.12,.30,.402],[-.05,.40,.398],[.02,.47,.384],[.06,.515,.37]];
+      const gripCurve=new THREE.CatmullRomCurve3(pts.map(([x,y,z])=>new THREE.Vector3(x+HX,y,k*z)));
+      const bandW=u=>.052+.032*Math.sin(Math.PI*Math.min(1,u*1.15)), BAND_T=.022;   // 握持帶寬度（中段最寬約 8.4 cm）、厚度 2.2 cm
+      const band=gripBand(gripCurve,k,Q.tl,bandW,BAND_T);
+      solidB.add(band,0x25292c,null,0,0,0);
+      [-.198,-.146].forEach((x,i)=>{                                     // 底部兩根支柱（前面那根頭尖尖的）
+        solidB.add(new THREE.CylinderGeometry(.016,.017,.10,Q.cy/2),0x2b3034,null,x+HX,.095,k*.366);
+        if(i) solidB.add(new THREE.ConeGeometry(.016,.03,Q.cy/2),0x2b3034,null,x+HX,.16,k*.366);
+      });
+      const stem=new THREE.CylinderGeometry(.018,.022,.04,Q.cy/2);stem.rotateX(Math.PI/2);            // 握持帶頂端固定到外殼的圓座
+      solidB.add(stem,0x2b3034,null,.065+HX,.515,k*.355);
+      if (detailB) for(let r=0;r<12;r++) for(let c=-1;c<=1;c++) {          // 握持面的方格防滑凸點（近看才畫）
+        const u=.18+r*.055, p=gripCurve.getPointAt(u), f=bandFrame(gripCurve,k,u), w=bandW(u);
+        const bump=new THREE.BoxGeometry(.014,.006,.013);
+        bump.applyMatrix4(new THREE.Matrix4().makeBasis(f.b,f.n,f.t).setPosition(p.clone().addScaledVector(f.b,c*w*.3).addScaledVector(f.n,BAND_T/2+.002)));
+        detailB.add(bump,0x34393d,null,0,0,0);
+      }
       if (detailB) for(let i=0;i<25;i++) detailB.add(new THREE.BoxGeometry(.30,.003,.025),0x783916,null,-.025,.145+i*.014,k*.265);
       if (detailB) detailB.add(new THREE.BoxGeometry(.018,.39,.024),0x683416,null,-.17,.32,k*.27);
       // 頂部透明盒殼的補強肋，以低矮橘紅構件呈現。
@@ -71,17 +111,31 @@ const FG = (() => {
   };
   const solidHi = buildSolid({ cs: 24, bs: 5, bs2: 4, tl: 32, tr: 12, sw: 12, sh: 8, fl: 16, cy: 32 }, detailB);
   const solidLo = buildSolid({ cs: 6, bs: 2, bs2: 1, tl: 16, tr: 8, sw: 8, sh: 6, fl: 5, cy: 16 }, null);
-  // 黑色圓角密封框和乳白門蓋，所有細節隨門一起移動。
+  // 黑色圓角密封框，隨門一起移動（門板本身是平的，圖案都在貼圖上）。
   const doorB=makeBatch(),frameShape=foupShape(.63,.55,.03,.03);
   frameShape.holes.push(new THREE.Path(foupShape(.576,.498,.025,.025).getPoints(8).reverse()));
   const frame=new THREE.ExtrudeGeometry(frameShape,{depth:.014,bevelEnabled:false,curveSegments:6});
   frame.rotateY(Math.PI/2);frame.translate(.338,.335,0);doorB.add(frame,0x302c28,null,0,0,0);
-  for(const sign of [-1,1]) for(let j=0;j<5;j++) doorB.add(new THREE.BoxGeometry(.009,.006,.43),0xa74310,null,.3525,.335+sign*(.10+j*.026),0);
-  [-1,1].forEach(k=>{const lock=new THREE.CylinderGeometry(.024,.024,.01,12);lock.rotateZ(Math.PI/2);doorB.add(lock,0x6e4b32,null,.353,.335,k*.17);doorB.add(new THREE.BoxGeometry(.012,.025,.006),0x2d2b29,null,.361,.335,k*.17);});
-  const dc=document.createElement('canvas');dc.width=dc.height=256;const dx=dc.getContext('2d');
-  dx.fillStyle='#a94312';dx.fillRect(0,0,256,256);dx.strokeStyle='#df7b35';dx.lineWidth=3;dx.strokeRect(11,11,234,234);
-  dx.lineWidth=1;for(let i=0;i<8;i++){dx.strokeRect(28,24+i*8,200,3);dx.strokeRect(28,176+i*8,200,3);}
-  const doorTex=new THREE.CanvasTexture(dc);
+  // 門板貼圖：300×260（跟門板 0.60×0.52 m 同比例，字和圖案不會被拉扁）；門板蓋是一個平面，門鎖和箭頭都畫在貼圖上，不做凸出的零件
+  //   貼在門板 +x 面：貼圖左邊＝+z＝面對門的左手邊；門板範圍 y 0.075～0.595（貼圖上緣＝0.595）
+  const dc=document.createElement('canvas');dc.width=300;dc.height=260;const dx=dc.getContext('2d');
+  const toPx=(z,y)=>[(.30-z)/.60*300,(.595-y)/.52*260];
+  dx.fillStyle='#a94312';dx.fillRect(0,0,300,260);dx.strokeStyle='#df7b35';dx.lineWidth=3;dx.strokeRect(11,11,278,238);
+  // 門鎖（Load Port 開門用的兩個 latch key 圓盤）：斜對角，面對門看是左上、右下；跟門板齊平，只有顏色和細框
+  [[.12,.43],[-.13,.19]].forEach(([z,y])=>{
+    const [cx,cy]=toPx(z,y);
+    dx.fillStyle='#4a1c06';dx.beginPath();dx.arc(cx,cy,22,0,Math.PI*2);dx.fill();
+    dx.strokeStyle='#241003';dx.lineWidth=3;dx.stroke();
+    dx.fillStyle='#1e0c03';dx.beginPath();dx.arc(cx,cy,8,0,Math.PI*2);dx.fill();
+    dx.fillStyle='#000';dx.fillRect(cx-2,cy-7,4,14);                      // 鑰匙槽
+  });
+  // 左右兩個「UP」箭頭，同一高度
+  const upArrow=(x,y)=>{
+    dx.fillStyle='#f3d3b6';dx.beginPath();dx.moveTo(x,y);dx.lineTo(x+14,y+20);dx.lineTo(x+5,y+20);dx.lineTo(x+5,y+58);dx.lineTo(x-5,y+58);dx.lineTo(x-5,y+20);dx.lineTo(x-14,y+20);dx.closePath();dx.fill();
+    dx.font='bold 17px sans-serif';dx.textAlign='center';dx.textBaseline='top';dx.fillText('UP',x,y+63);
+  };
+  upArrow(44,32); upArrow(256,32);
+  const doorTex=new THREE.CanvasTexture(dc);doorTex.anisotropy=4;
   return {
     shellAll: shellB.geometry(), solid: solidLo, solidHi, details: detailB.geometry(), doorTrim: doorB.geometry(),
     doorMat: new THREE.MeshStandardMaterial({map:doorTex,transparent:true,opacity:.78,roughness:.28,depthWrite:false}),

@@ -38,6 +38,12 @@ function updateWaferProgress(f) {
 }
 function stepMachinePort(p, dt) {
   const f = p.foup; if (!f || p.owner.down) return;
+  // 人工清貨沒有未完成任務可供判斷，須另外等放貨車的捲揚回原點。
+  if (p.manualReleaseVehicle) {
+    if (p.manualReleaseVehicle.hoist >= 0.005) return;
+    p.manualReleaseVehicle = null;
+    if (f.state === 'docking') p.processStage = 'MOVIN 前移對接';
+  }
   // 天車放貨後先完成吊升、交握與防墜收尾，台面才可前移。
   if (p.e84 || f.unreported || (f.state==='docking' && jobs.some(j=>j.to===p || j.from===p))) return;
   const before = [p.dock, f.doorOpen, f.waferCount];

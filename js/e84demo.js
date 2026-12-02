@@ -226,24 +226,15 @@ function e84DemoWave(cv) {
   });
 }
 
-// ---------- 3D：兩顆 PIO 的燈號和中間的紅外光束（每幀，main.js 呼叫） ----------
-//   Load Port 端：綠＝HO_AVBL ON 待命、紅閃＝OFF；交握中兩顆都青色閃，訊號一變就亮一下，中間畫一道光束
-const pioBeams = [], _pioA = new THREE.Vector3();
-function pioBeam(i) {
-  if (!pioBeams[i]) {
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1, 12, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
-    m.frustumCulled = false; scene.add(m); pioBeams[i] = m;
-  }
-  return pioBeams[i];
-}
+// ---------- 3D：機台端 PIO 的燈號（每幀，main.js 呼叫） ----------
+//   Load Port 端：綠＝HO_AVBL ON 待命、紅閃＝OFF；交握中青色閃，訊號一變就亮一下
+//   天車端 PIO 在夾爪單元裡面看不到，也不畫兩顆之間的光束
 function pioVisuals(t) {
   const blink = 0.5 + 0.5 * Math.sin(t * 16);
   for (const p of ports) if (p.pioLed) {
     const ok = hoAvbl(p); setLed(p.pioLed, ok ? C.green : C.red, ok ? 0.55 : 0.3 + 1.2 * blink);
     if (p.pio3) { setLed(p.pio3[0], C.red, 1.3); setLed(p.pio3[1], C.red, ok ? 1.3 : 0); setLed(p.pio3[2], C.red, 0); }   // READY：交握時收到 TR_REQ 才亮（下面天車迴圈設定）
   }
-  let n = 0;
   for (const v of vehicles) {
     let on = false;
     if (v.job && v.state !== 'guardClose' && TRANSFERRING.includes(v.state)) {
@@ -257,18 +248,9 @@ function pioVisuals(t) {
           v.pioFlash = Math.max(0, (v.pioFlash || 0) - 0.035);
           setLed(p.pioLed, C.cyan, 0.7 + 0.5 * blink + 1.6 * v.pioFlash);
           if (p.pio3) setLed(p.pio3[2], C.red, S.READY ? 1.3 : 0);
-          if (v.group.visible !== false) {
-            v.group.localToWorld(_pioA.set(PIO_X, VPIO.y - 0.006, VPIO.z));
-            const b = pioBeam(n++), len = _pioA.distanceTo(p.pioPos);
-            b.position.copy(_pioA).add(p.pioPos).multiplyScalar(0.5); b.scale.set(1 + v.pioFlash * 1.5, len, 1 + v.pioFlash * 1.5);
-            b.quaternion.setFromUnitVectors(THREE.Object3D.DefaultUp, _pioA.clone().sub(p.pioPos).normalize());
-            b.material.opacity = 0.25 + 0.25 * blink + 0.5 * v.pioFlash; b.visible = true;
-          }
         }
       }
     }
-    if (v.pioMat) { v.pioMat.emissive.copy(on ? C.cyan : C.off); v.pioMat.emissiveIntensity = on ? (0.6 + 0.4 * blink) * (1 + 1.5 * (v.pioFlash || 0)) : 0; }
     if (!on) v.pioKey = null;
   }
-  for (let i = n; i < pioBeams.length; i++) pioBeams[i].visible = false;
 }

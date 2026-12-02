@@ -76,9 +76,20 @@ function detailTick(v, dt) {
     }
     advance(v, step); v.odo += step;
     if (a && a.codeCleared) { a.jogDist = (a.jogDist || 0) + step; if (a.jogDist >= 0.3) a.jogged = true; }
+  } else if (m.ax === 'hoist' && m.dir > 0 && v.hoist + step >= hoistLow(v)) {   // 碰撞邊界：夾爪／FOUP 碰到下面的東西就停
+    const lim = hoistLimit(v); v.hoist = lim.low; v.hv = 0; detailStop(v, '碰到下方物體，停止'); if (v === hmiV) hmiMsg(`捲揚停止：${lim.why}`); return;
   } else { v[m.ax] += m.dir * step; if (m.ax === 'hoist') v.hv = 0; }
   m.remaining = Math.max(0, m.remaining - step);
   if (m.remaining < 1e-7) { detailStop(v, '命令完成'); if (v === hmiV) hmiMsg(`${AXIS_NAME[m.ax]}命令完成`); }
+}
+// 夾爪狀態（跟快速操作同一套判斷）：到極限才顯示開／閉極限，移動中顯示開爪中／閉爪中
+function clawState(v, a) {
+  if (v.claw > 0.99) return { text: v.carry ? '閉極限（有貨）' : '閉極限', limit: true };
+  if (v.claw < 0.01) return { text: '開極限', limit: true };
+  const cmd = v.man && v.man.claw;
+  if (cmd !== undefined) return { text: cmd ? '閉爪中' : '開爪中', limit: false };
+  if (a && a.clawUnknown && !v.homing) return { text: '狀態不明', limit: false };
+  return { text: '動作中', limit: false };
 }
 function renderDetail(v, d) {
   detailInit(v); const a = vAlarm(v), active = v.detailMove;
@@ -88,9 +99,11 @@ function renderDetail(v, d) {
     const param = (key, label) => `<label>${label}<input id="dp-${ax}-${key}" data-dparam="${ax}:${key}" aria-label="${AXIS_NAME[ax]}${label}" type="number" min="0.1" max="${key === 'speed' ? limits[0] : key === 'distance' ? limits[1] : limits[2]}" step="any" value="${p[key]}" ${active ? 'disabled' : ''}></label>`;
     const code = AXIS_OF_CODE[a && a.info.code] === ax ? d.code : '0';
     const speed = busy ? active.speed * 1000 : ax === 'walk' ? v.v * 1000 : (v.detailVelocity && v.detailVelocity[ax]) || 0;
-    return `<section class="detail-axis"><div class="da-title"><h5>${AXIS_NAME[ax]}</h5><button class="svl ${v.servo[ax] ? 'on' : 'off'}" data-a="servo:${ax}:${v.servo[ax] ? 'off' : 'on'}">伺服 ${v.servo[ax] ? 'On' : 'Off'}</button><span class="done ${busy ? '' : 'ok'}">${busy ? '動作中' : v.detailStatus[ax] || (ax === 'rot' ? '固定軸' : '待命')}</span></div>
+    const cs = ax === 'claw' ? clawState(v, a) : null;               // 夾爪：狀態直接顯示開極限／閉極限／開爪中…（不顯示「待命」）
+    const st = cs ? cs.text : busy ? '動作中' : v.detailStatus[ax] || (ax === 'rot' ? '固定軸' : '待命');
+    return `<section class="detail-axis"><div class="da-title"><h5>${AXIS_NAME[ax]}</h5><button class="svl ${v.servo[ax] ? 'on' : 'off'}" data-a="servo:${ax}:${v.servo[ax] ? 'off' : 'on'}">伺服 ${v.servo[ax] ? 'On' : 'Off'}</button><span class="done ${cs ? (cs.limit ? 'ok' : '') : busy ? '' : 'ok'}">${st}</span></div>
     <div class="da-fields">${p ? param('speed','速度 (mm/s)') + param('distance','移動量 (mm)') + param('accel','加速度 (mm/s²)') + param('decel','減速度 (mm/s²)') : `<div class="da-note">${ax === 'rot' ? '本機型旋轉軸固定，僅顯示角度。' : '夾爪使用開／閉極限控制；位置以行程百分比表示。'}</div>`}
-    <label>目前位置 (${ax === 'rot' ? 'rad' : ax === 'claw' ? '%' : 'mm'})<output>${f1(detailPosition(v,ax))}</output></label><label>目前速度 (${ax === 'rot' ? 'rad/s' : ax === 'claw' ? '%/s' : 'mm/s'})<output>${f1(speed)}</output></label><label>異常碼<output class="da-code ${code !== '0' ? 'bad' : ''}">${code}</output></label></div>
+    <label>目前位置 (${ax === 'rot' ? 'rad' : ax === 'claw' ? '%' : 'mm'})<output>${f1(detailPosition(v,ax))}</output></label><label>目前速度 (${ax === 'rot' ? 'rad/s' : ax === 'claw' ? '%/s' : 'mm/s'})<output>${f1(speed)}</output></label><label>異常碼<output class="da-code ${code !== '0' ? 'bad' : ''}">${code}</output></label>${cs ? `<label>夾爪狀態<output>${cs.text}</output></label>` : ''}</div>
     <div class="da-actions">${p ? [-1,1].map(dir => `<button data-a="detail:move:${ax}:${dir}" ${active ? 'disabled' : ''}>${dirs[ax][dir > 0 ? 1 : 0]}指定量</button>`).join('') : ax === 'claw' ? '<button data-a="claw:open">開極限</button><button data-a="claw:close">閉極限</button>' : '<button disabled>旋轉固定</button>'}
     ${['hoist','shift'].includes(ax) ? `<button data-a="home:${ax}">回原點</button>` : ''}<button data-a="${busy ? 'detail:stop:' + ax : 'stop'}">停止</button></div></section>`;
   }).join('');

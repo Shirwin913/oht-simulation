@@ -187,9 +187,7 @@ function updateVehicle(v, dt) {
   if (v.fault || v.manual || v.estop) { v.v = 0; v.yielding = false; v.waitT = 0; return; }   // 異常中、手動模式：停在原地等人處理（alarms.js、hmi.js）
   if (v.state === 'grip' && v.op === 'pick' && v.job && v.job.foup.foreign) { raiseTransferFault(v, { tension: true, autoFail: true }); return; }   // FOUP 上有異物：夾爪頂到
   if (pendingTransferFault && pendingTransferFault.tension) { if (v.state === 'grip' && v.op === 'pick') { raiseTransferFault(v); return; } }
-  else if (pendingTransferFault && !pendingTransferFault.nearPort && (pendingTransferFault.clawUnknown ? v.state === 'release' && v.carry : v.state === 'grip' || v.state === 'release')) { raiseTransferFault(v); return; }
-  if (pendingTransferFault && pendingTransferFault.nearPort && v.state === 'lower' && v.carry) {   // 教學：在機台放貨、捲揚快到底時停住
-    const p = v.job && v.job.to; if (p && p.owner.type === 'machine' && hoistDepth(p) - v.hoist < 0.06) { raiseTransferFault(v); return; } }
+  else if (pendingTransferFault && (pendingTransferFault.clawUnknown ? v.state === 'release' && v.carry : v.state === 'grip' || v.state === 'release')) { raiseTransferFault(v); return; }
   const st = v.state;
   if (st === 'idle' || st === 'toPick' || st === 'toDrop' || st === 'toMaint') {
     if (st === 'idle') {
@@ -324,8 +322,9 @@ function stepTransfer(v, dt) {
       if (shiftMove(v, port.lat, dt)) v.state = 'lower';
       break;
     case 'lower':
-      if (pendingCurtain && (port.owner.type === 'machine' || port.owner.type === 'ntb') && v.hoist < 0.05) { raiseCurtain(v); return; }
-      if (pendingHoMid && port.owner.type === 'machine' && v.hoist > 0.3) { hoMidCut(v); return; }   // 教學：下一台開始下降的車碰到光閘遮斷
+      // 教學：排在下一台的光閘遮斷／HO 中斷，在下降途中的某個深度發生（有一半機會在放貨快到底、貨離機台很近時）
+      if (pendingCurtain && (port.owner.type === 'machine' || port.owner.type === 'ntb') && v.hoist >= cutDepth(v, port, pendingCurtain)) { raiseCurtain(v); return; }
+      if (pendingHoMid && port.owner.type === 'machine' && v.hoist >= cutDepth(v, port, pendingHoMid)) { hoMidCut(v); return; }
       if (hoistMove(v, hoistDepth(port), dt)) { v.state = v.op === 'pick' ? 'grip' : 'release'; v.timer = CLAW_TIME; }
       break;
     case 'grip':
@@ -518,7 +517,6 @@ function dispatch() {
   const idle = vehicles.filter(v => v.state === 'idle' && !v.maintReq && !v.fault && !v.offline && !v.manual && commOk(v));   // 通訊中斷的車收不到指令   // 下線的車不派任務   // 排隊等維修的車不派任務
   const order = jobs.filter(j => !j.vehicle).sort((a, b) => b.pri - a.pri || a.created - b.created);   // 特急 → 急件 → 一般，同級先來先派
   if (DISPATCH_MODE === 'auto') return autoAssign(idle, order);
-  if (hostDown) return;                                      // 派車系統當機：中央派車停止（alarms.js）
   for (const job of order) {
     if (!idle.length) break;
     let best = null, bd = Infinity;
