@@ -2467,7 +2467,7 @@ const BELT_XY = 0.22;   // 吊帶離中心的距離（前後、左右）
 // 三條吊帶（[前後, 左右]）：一側兩條（前後各一）、另一側一條（置中），三點吊掛比較穩、不會晃
 const BELT_POS = [[1, 1], [-1, 1], [0, -1]];
 const CLAW_Z = 0.185, CLAW_OPEN = 0.045;   // 開極限 0.23＋板厚，還在凹槽（±0.25）裡   // 夾爪閉合時離中心 0.185 m；開極限再往外 4.5 cm
-const GUARD_L = 0.38;    // 防墜板長度（從外殼內側伸到 FOUP 底下約 0.1）
+const GUARD_L = 0.304;   // 防墜板長度（從外殼內側伸到 FOUP 底下約 0.1）
 const GUARD_W = 0.18;    // 防墜板寬度
 const GUARD_Z = 0.3;     // 防墜板轉軸的左右位置（靠近 FOUP 兩側邊緣）
 function idPlateMat(id, accent) {                 // 車號牌：白底黑字＋車色條
@@ -2512,15 +2512,33 @@ const VG = (() => {
   visorGeo.rotateX(-Math.PI / 2); visorGeo.translate(0, VISOR_TOP - VISOR_H + 0.012, 0);
   const visorLedGeo = new THREE.ExtrudeGeometry(band(VISOR_OUT - 0.055, VISOR_OUT - 0.02), { depth: 0.018, bevelEnabled: false });
   visorLedGeo.rotateX(-Math.PI / 2); visorLedGeo.translate(0, VISOR_TOP - VISOR_H - 0.016, 0);
-  // 防墜板（盟立樣式）：淺灰金屬板，上面有維修蓋板的框線和固定螺絲
-  const gc = document.createElement('canvas'); gc.width = 128; gc.height = 64;
-  const gx = gc.getContext('2d');
-  gx.fillStyle = '#d9dde1'; gx.fillRect(0, 0, 128, 64);
-  gx.strokeStyle = '#9aa1a8'; gx.lineWidth = 2; gx.strokeRect(3, 3, 122, 58);          // 板邊
-  gx.strokeStyle = '#8a9198'; gx.strokeRect(30, 16, 68, 32);                          // 維修蓋板框線
-  gx.fillStyle = '#7d848b'; [[8, 8], [120, 8], [8, 56], [120, 56], [34, 20], [94, 20], [34, 44], [94, 44]].forEach(([a, b]) => { gx.beginPath(); gx.arc(a, b, 2, 0, 7); gx.fill(); });
-  const guardTex = new THREE.CanvasTexture(gc);
-  const guardGeo = new THREE.BoxGeometry(GUARD_L, 0.02, GUARD_W);
+  // 防墜板（照 OHT_Travel_Model_V32）：圓角不鏽鋼薄板，末端黃色滾輪（藍色軸蓋），
+  //   根部有固定座、黑色感測器、兩顆螺絲、扭力彈簧和感測器線。從轉軸往 +x 伸出、左右置中
+  //   所有零件合成一個幾何（頂點色），四片共用，一片只要一次繪製
+  const guardB = makeBatch(), GS = 0xa7a9a5, GY = 0xc6a333, GBL = 0x254c86, GK = 0x24272a;
+  const cyl = (r, h) => new THREE.CylinderGeometry(r, r, h, 20);
+  guardB.add(cyl(0.026, 0.055), GS, null, 0, 0.018, 0);                                       // 直立轉軸
+  {
+    const L = GUARD_L, W = GUARD_W, r = 0.025, s = new THREE.Shape();
+    s.moveTo(r, -W / 2); s.lineTo(L - r, -W / 2); s.quadraticCurveTo(L, -W / 2, L, -W / 2 + r); s.lineTo(L, W / 2 - r);
+    s.quadraticCurveTo(L, W / 2, L - r, W / 2); s.lineTo(r, W / 2); s.quadraticCurveTo(0, W / 2, 0, W / 2 - r);
+    s.lineTo(0, -W / 2 + r); s.quadraticCurveTo(0, -W / 2, r, -W / 2);
+    const pg = new THREE.ExtrudeGeometry(s, { depth: 0.006, bevelEnabled: true, bevelSize: 0.002, bevelThickness: 0.002, bevelSegments: 2, curveSegments: 6 });
+    pg.rotateX(-Math.PI / 2); guardB.add(pg, GS, null, 0, 0, 0);                              // 圓角薄板
+    guardB.add(cyl(0.046, 0.048), GY, null, L - 0.065, 0.031, 0);                            // 末端黃色滾輪
+    guardB.add(cyl(0.017, 0.004), GBL, null, L - 0.065, 0.057, 0);                           // 藍色軸蓋
+    guardB.add(cyl(0.009, 0.006), GS, null, L - 0.065, 0.060, 0);
+  }
+  guardB.add(new THREE.BoxGeometry(0.08, 0.025, 0.045), GS, null, 0.055, 0.023, 0);          // 根部固定座
+  guardB.add(new THREE.BoxGeometry(0.035, 0.018, 0.028), GK, null, 0.09, 0.033, 0.033);      // 感測器
+  [-0.025, 0.025].forEach(z => guardB.add(cyl(0.008, 0.008), GS, null, 0.04, 0.041, z));      // 螺絲
+  {
+    const pts = []; for (let j = 0; j <= 96; j++) { const t = j / 96, a = t * Math.PI * 16; pts.push(new THREE.Vector3(0.018 + t * 0.045, 0.041 + 0.008 * Math.cos(a), 0.008 * Math.sin(a))); }
+    guardB.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 96, 0.0017, 5, false), GS, null, 0, 0, 0);   // 扭力彈簧
+    guardB.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(0.09, 0.04, 0.033), new THREE.Vector3(0.05, 0.045, 0.045), new THREE.Vector3(0.012, 0.055, 0.02)]), 12, 0.003, 6, false), GK, null, 0, 0, 0);   // 感測器線
+  }
+  const guardGeo = guardB.geometry();
+  guardGeo.computeBoundingBox();
   // ---------- 外殼花紋（照使用者模型外殼上的花紋）：斜向散熱槽一整片＋下面一排圓孔＋上方維修蓋板框 ----------
   //   貼在前後外殼四個斜角面上；外殼最底下一圈深色護邊
   const pc = document.createElement('canvas'); pc.width = 256; pc.height = 320;
@@ -2566,7 +2584,7 @@ const VG = (() => {
     patMat, patGeo, trimGeo, trimMat: mat(0x26282d, { roughness: 0.7 }),
     clawGeo, clawMat: vcMat({ metalness: 0.5, roughness: 0.4 }),
     endPanel, capGeo, visorGeo, visorLedGeo, visorMat: mat(0xdfe3e6, { roughness: 0.45, metalness: 0.15 }), guardGeo,
-    guardMat: new THREE.MeshStandardMaterial({ map: guardTex, metalness: 0.35, roughness: 0.5 }),
+    guardMat: vcMat({ metalness: 0.62, roughness: 0.36 }),
     white: mat(0xf3f4f2, { roughness: 0.45 }), offWhite: mat(0xe3e6e6, { roughness: 0.5 }),
     black: mat(0x15181b, { roughness: 0.6 }), gray: mat(0x8f979e, { metalness: 0.5 }),
     orange: mat(0xff6a1a, { emissive: 0x7a2200, emissiveIntensity: 0.5 }), red: mat(0x2a0505, { emissive: 0xff2a2a, emissiveIntensity: 0.6 }),
@@ -2710,12 +2728,13 @@ function createVehicle(seg, d) {
   //   轉軸直立、裝在外殼內側角落；收起時板子轉 90° 藏進外殼底部，
   //   揮出時水平轉進車體中間，前後四片在 FOUP 底下合起來托住
   const guards = [];
+  // FOUP 底盤最低點在原點上方 4 mm；以整組最高點（含軸蓋）定位，保留 2 mm 間隙。
+  const guardY = GRIP_REST - FOUP_OFF + 0.004 - VG.guardGeo.boundingBox.max.y - 0.002;
   [-1, 1].forEach(k => {                                                  // k=+1 車頭端，k=-1 車尾端
-    [-1, 1].forEach((sz, i) => {                                          // sz：左右兩片
-      const pv = new THREE.Group(); pv.position.set(k * (END_X - END_T / 2), BODY_BOT + 0.156 - i * 0.012, sz * GUARD_Z); g.add(pv);   // 外殼底部（FOUP 底面再下面一點，跟著 FOUP_OFF 調整），揮出時托住 FOUP
-      const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.06, 14), VG.gray); pv.add(pin);  // 直立轉軸
-      const plate = new THREE.Mesh(VG.guardGeo, VG.guardMat); plate.castShadow = true;
-      plate.position.set(-k * GUARD_L / 2, 0, -sz * GUARD_W / 2); pv.add(plate);
+    [-1, 1].forEach(sz => {                                               // sz：左右兩片
+      const pv = new THREE.Group(); pv.position.set(k * (END_X - END_T / 2), guardY, sz * (GUARD_Z + 0.008)); g.add(pv);   // 整組固定在外殼下部，伸出後位於 FOUP 底盤下方
+      const arm = new THREE.Mesh(VG.guardGeo, VG.guardMat); arm.castShadow = true;
+      arm.rotation.y = k > 0 ? Math.PI : 0; pv.add(arm);                  // 板子從轉軸往車體中間伸
       pv.userData.open = -sz * k * Math.PI / 2;                           // 收起時的轉角（轉進外殼底下）
       guards.push(pv);
     });
