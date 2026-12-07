@@ -83,7 +83,7 @@ const CHAPTERS = [
       wait: () => tourV() && ['e84', 'guardOpen', 'shiftOut', 'lower', 'grip'].includes(tourV().state) },
     { t: 'E84 交握', x: '停好以後，天車先跟機台做 <b>E84 交握</b>：天車送 VALID → 機台回 U_REQ（可以取）→ 天車 TR_REQ → 機台 READY。Port 的燈會青色快閃。確認好了才開始動作。', el: '#followBar',
       wait: () => tourV() && ['lower', 'grip', 'raise'].includes(tourV().state) },
-    { t: '取貨動作', x: '防墜板先收合 → 捲揚放下吊帶和夾爪 → 夾爪夾住 FOUP → 捲揚收回 → 防墜板伸出擋住（車子行駛中 FOUP 不會掉）。FOUP 不會旋轉，取放都保持同一個方向。', el: '#followBar',
+    { t: '取貨動作', x: '空車時防墜板本來就是收合的 → 捲揚放下吊帶和夾爪 → 夾爪夾住 FOUP → 捲揚收回 → 防墜板伸出擋住（車子行駛中 FOUP 不會掉）。FOUP 不會旋轉，取放都保持同一個方向。', el: '#followBar',
       wait: () => tourV() && tourV().state === 'toDrop' },
     { t: '送去下一站', x: '取到貨了，現在開去下一站（另一台機台，或天花板的 STB 儲格暫放）。這一章結束，可以從選單選下一章。', el: '#followBar' },
   ] },

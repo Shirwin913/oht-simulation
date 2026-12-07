@@ -381,7 +381,8 @@ function homingPlan(v) {
   ax('rot', '旋轉找原點感測器', [0.08, 0.1], [0, 0.04]);
   if (v.carry) q.push({ k: 'note', lbl: '夾爪有貨：不開爪，只確認夾爪閉合訊號' });
   else ax('claw', '夾爪開閉校正', [1, 1 / CLAW_TIME], [0, 1 / CLAW_TIME]);
-  ax('guard', '防墜收合／伸出校正', [1, 1 / GUARD_TIME], [0, 1 / GUARD_TIME]);
+  if (v.carry) ax('guard', '防墜收合／伸出校正（有貨：最後伸出托住）', [1, 1 / GUARD_TIME], [0, 1 / GUARD_TIME]);
+  else ax('guard', '防墜伸出／收合校正（空車：最後收合）', [0, 1 / GUARD_TIME], [1, 1 / GUARD_TIME]);
   q.push({ k: 'enc', lbl: '走行位置歸零（重讀條碼）', t: 1.2 });
   return q;
 }
@@ -576,7 +577,7 @@ function hmiAct(act) {
       if (miss.length) return hmiMsg(`還不能推車，還沒完成：${STEP_TXT[miss[0]]}`);
       if (v.job) { const j = v.job, i = jobs.indexOf(j); if (j.to.reserved) j.to.reserved = false; if (j.from.e84 === v) j.from.e84 = null; if (j.to.e84 === v) j.to.e84 = null;
         if (j.foup.port) j.foup.state = 'ready'; j.foup.job = null; if (i >= 0) jobs.splice(i, 1); log(`✕ ${v.id} 無法復歸，取消 ${j.foup.id} 的搬運（重新派車）`); }
-      v.job = null; v.op = null; v.state = 'idle'; v.route = []; v.target = null; v.guard = 0; v.claw = 0;
+      v.job = null; v.op = null; v.state = 'idle'; v.route = []; v.target = null; v.guard = v.carry ? 0 : 1; v.claw = 0;
       v.manual = false; v.man = {}; v.manTouched = false; v.offline = true; v.pushed = true;
       a.manualFixed = true; clearAlarm(a); requestMaint(v, 'repair');
       log(`🧑‍🔧 ${v.id} 無法復歸：人員把天車推往維修區（天車已下線）`);
@@ -614,7 +615,8 @@ function hmiAuto(v, a) {
   // HO_AVBL 沒恢復也可以先賦歸天車（Load Port 由設備工程師復歸）；切上線後重新交握，等不到 HO 就逾時回原儲位
   if (v.manTouched || !transferring) {
     if (!ON_HOME(v)) return hmiMsg('捲揚／側移不在原點，請先按「歸原點」');
-    if (!transferring && v.guard > 0.01) return hmiMsg('防墜還是收合的，請先「伸出」（或按歸原點）');
+    if (!transferring && v.carry && v.guard > 0.01) return hmiMsg('車上有貨，防墜要先「伸出」托住（或按歸原點）');
+    if (!transferring && !v.carry && v.guard < 0.99) return hmiMsg('空車時防墜要「收合」（或按歸原點）');
   }
   if (a) { a.manualFixed = true; clearAlarm(a); }
   if (transferring && v.manTouched) {                                   // 各軸被動過：取放貨從頭再做一次

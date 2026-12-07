@@ -3,6 +3,9 @@
 // ================== FOUP ==================
 // 依照實際 FOUP 外觀：琥珀橘半透明外殼、後側大圓角、頂部 OHT flange、兩側握把、門上條碼、內部晶圓
 // FOUP 本地座標：原點在底部中心，+x 為門（朝機台）
+// 底座外形（寬、深、前角、後角圓角）：四個角都是小圓角，接近實物的方形底座，
+//   車上防墜的黃色滾輪才頂得到底座四邊（vehicle.js guardContact 也用這個外形）
+const FOUP_BASE = [.70, .70, .065, .065];   // 正方形：FOUP 不管哪個方向上車，四個滾輪都頂得到
 function foupShape(w, d, rf, rb) {
   const s = new THREE.Shape(), x0 = -w / 2, x1 = w / 2, y0 = -d / 2, y1 = d / 2;
   s.moveTo(x0 + rb, y0); s.lineTo(x1 - rf, y0); s.quadraticCurveTo(x1, y0, x1, y0 + rf);
@@ -62,7 +65,7 @@ const FG = (() => {
   const buildSolid = (Q, detailB) => {
     const solidB = makeBatch();
     // 完整不透明底盤，封住橘色外殼底面；底緣保持平順。
-    const baseShape = foupShape(.68,.70,.065,.23);
+    const baseShape = foupShape(...FOUP_BASE);
 
     const base = new THREE.ExtrudeGeometry(baseShape,{depth:.022,bevelEnabled:true,bevelThickness:.010,bevelSize:.012,bevelSegments:Q.bs,curveSegments:Q.cs});
     base.rotateX(-Math.PI/2);base.translate(0,.014,0);
@@ -232,7 +235,7 @@ const _carryLocal = new THREE.Matrix4();
 function updateFoupInstances() {
   for (const v of vehicles) if (v.carry) {
     const f = v.carry;
-    v.group.updateMatrixWorld(true);
+    v.gripper.updateWorldMatrix(true, false);            // 只更新車體→夾爪這一串（遠處的車整組不更新，見 vehicle.js）
     _carryLocal.compose(_fv.set(0, -FOUP_OFF, 0), _fq.setFromEuler(_fe.set(0, f.localRot, 0)), _fs);
     _fm.multiplyMatrices(v.gripper.matrixWorld, _carryLocal);
     setFoupMatrix(f, _fm);

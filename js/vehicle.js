@@ -18,9 +18,38 @@ const BELT_XY = 0.22;   // 吊帶離中心的距離（前後、左右）
 // 三條吊帶（[前後, 左右]）：一側兩條（前後各一）、另一側一條（置中），三點吊掛比較穩、不會晃
 const BELT_POS = [[1, 1], [-1, 1], [0, -1]];
 const CLAW_Z = 0.185, CLAW_OPEN = 0.045;   // 開極限 0.23＋板厚，還在凹槽（±0.25）裡   // 夾爪閉合時離中心 0.185 m；開極限再往外 4.5 cm
-const GUARD_L = 0.304;   // 防墜板長度（從外殼內側伸到 FOUP 底下約 0.1）
+const GUARD_L = 0.258;   // 防墜板長度：伸直時黃色滾輪剛好頂到 FOUP 底座端面（底座外緣 0.35＋倒角＋滾輪半徑）
 const GUARD_W = 0.18;    // 防墜板寬度
-const GUARD_Z = 0.3;     // 防墜板轉軸的左右位置（靠近 FOUP 兩側邊緣）
+const GUARD_Z = 0.258;   // 防墜板轉軸的左右位置：向內收合時同一端兩片板子剛好不重疊（轉軸 z ≥ 板長）
+const GUARD_ROLL_R = 0.046, GUARD_ROLL_Y = 0.031, GUARD_ROLL_X = GUARD_L - 0.065;   // 黃色滾輪半徑、高度（離轉軸底）、離轉軸距離
+const GUARD_BASE_MID = 0.025, GUARD_BASE_BEVEL = 0.012;                           // FOUP 底座側邊中間高度、底座倒角外擴量
+
+// 防墜板揮出時停住的角度：從收合角往 0 轉，滾輪碰到 FOUP 底座外緣就停
+//   pv：轉軸群組（userData.k/sz/open），rot：FOUP 在車上的方向（localRot）
+let _guardOutline = null;
+function guardContact(pv, rot) {
+  if (!_guardOutline) _guardOutline = foupShape(...FOUP_BASE).getPoints(24).map(p => [p.x, -p.y]);   // 底座外形（x, z）
+  const c = Math.cos(rot), s = Math.sin(rot);
+  const poly = _guardOutline.map(([x, z]) => [x * c + z * s, -x * s + z * c]);
+  const { k, open } = pv.userData, px = pv.position.x, pz = pv.position.z, lim = GUARD_ROLL_R + GUARD_BASE_BEVEL;
+  const hit = (x, z) => {                                   // 滾輪中心在底座內，或離外緣小於滾輪半徑
+    let inside = false, d2 = Infinity;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [ax, az] = poly[j], [bx, bz] = poly[i];
+      if ((az > z) !== (bz > z) && x < ax + (z - az) * (bx - ax) / (bz - az)) inside = !inside;
+      const ex = bx - ax, ez = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez || 1)));
+      d2 = Math.min(d2, (ax + t * ex - x) ** 2 + (az + t * ez - z) ** 2);
+    }
+    return inside || d2 < lim * lim;
+  };
+  const N = 240; let prev = open;
+  for (let i = 0; i <= N; i++) {
+    const th = open * (1 - i / N);
+    if (hit(px - k * GUARD_ROLL_X * Math.cos(th), pz + k * GUARD_ROLL_X * Math.sin(th))) return prev;
+    prev = th;
+  }
+  return 0;
+}
 function idPlateMat(id, accent) {                 // 車號牌：白底黑字＋車色條
   const c = document.createElement('canvas'); c.width = 192; c.height = 108;
   const x = c.getContext('2d');
@@ -279,14 +308,16 @@ function createVehicle(seg, d) {
   //   轉軸直立、裝在外殼內側角落；收起時板子轉 90° 藏進外殼底部，
   //   揮出時水平轉進車體中間，前後四片在 FOUP 底下合起來托住
   const guards = [];
-  // FOUP 底盤最低點在原點上方 4 mm；以整組最高點（含軸蓋）定位，保留 2 mm 間隙。
-  const guardY = GRIP_REST - FOUP_OFF + 0.004 - VG.guardGeo.boundingBox.max.y - 0.002;
+  // 黃色滾輪中心對齊 FOUP 底座側邊的中間高度（底座 0.004～0.046），揮出時滾輪貼住底座側邊，
+  //   讓 FOUP 行走中不會晃；薄板在底座下方（頂面離底座底面約 2 mm）
+  const guardY = GRIP_REST - FOUP_OFF + GUARD_BASE_MID - GUARD_ROLL_Y;
   [-1, 1].forEach(k => {                                                  // k=+1 車頭端，k=-1 車尾端
     [-1, 1].forEach(sz => {                                               // sz：左右兩片
       const pv = new THREE.Group(); pv.position.set(k * (END_X - END_T / 2), guardY, sz * (GUARD_Z + 0.008)); g.add(pv);   // 整組固定在外殼下部，伸出後位於 FOUP 底盤下方
       const arm = new THREE.Mesh(VG.guardGeo, VG.guardMat); arm.castShadow = true;
       arm.rotation.y = k > 0 ? Math.PI : 0; pv.add(arm);                  // 板子從轉軸往車體中間伸
-      pv.userData.open = -sz * k * Math.PI / 2;                           // 收起時的轉角（轉進外殼底下）
+      pv.userData.open = -sz * k * Math.PI / 2;                           // 收起時的轉角：往車體中線向內收進外殼底下
+      pv.userData.k = k; pv.userData.sz = sz;
       guards.push(pv);
     });
   });
@@ -295,8 +326,11 @@ function createVehicle(seg, d) {
   const label = makeLabel(id, { scale: 0.62, w: 160, bg: '#' + accent.getHexString() + 'dd', fg: '#0b0f14' });
   scene.add(label); labels.push(label); label.visible = showLabels;   // 名牌不放在車子群組裡：遠看（簡化外形）時也看得到
   scene.add(g);
+  // 效能：遠處的車畫簡化外形（VP），完整車體整組隱藏；隱藏時不用每幀重算底下近 500 個零件的位置
+  //   （three.js 預設連看不到的物件也會更新矩陣，56 台車約 2.7 萬個物件、每幀 2 ms 多）
+  g.updateMatrixWorld = function (force) { if (this.visible) THREE.Object3D.prototype.updateMatrixWorld.call(this, force); };
   const v = { id, seg, d, prevSeg: null, route: [], target: null, v: 0, state: 'idle', op: null, job: null, carry: null, timer: 0,
-    hoist: 0, hv: 0, shift: 0, guard: 0, claw: 0, dist: 0,          // 機構狀態：捲揚深度、捲揚速度、側移量、防墜開度(0關1開)、夾爪(0開1合)
+    hoist: 0, hv: 0, shift: 0, guard: 1, claw: 0, dist: 0,          // 機構狀態：捲揚深度、捲揚速度、側移量、防墜(0伸出托住、1收合；空車平常收合)、夾爪(0開1合)
     group: g, bogies, shiftG, stages, drum, gripper, belts, fingers, guards, label,
     topMat: capMat, ledMat, color: '#' + accent.getHexString() };
   [cap, ...pads, front, rear, housing, gm].forEach(m => pickables.push(m));
@@ -343,8 +377,11 @@ function placeVehicle(v, detailed = true) {
   v.belts.forEach(b => { b.scale.y = len; b.position.y = (top + bot) / 2; });
   // 夾爪
   v.fingers.forEach(f => f.position.z = f.userData.k * (CLAW_Z + CLAW_OPEN * (1 - v.claw)));   // claw：0＝開極限（往外 4.5 cm），1＝閉極限（夾住 flange）
-  // 防墜板：0＝揮出托在 FOUP 下方，1＝收進外殼底部（繞直立軸水平轉動）
-  v.guards.forEach(pv => pv.rotation.y = pv.userData.open * v.guard);
+  // 防墜板：0＝揮出（黃色滾輪貼住 FOUP 底座側邊），1＝收進外殼底部（繞直立軸水平轉動）
+  //   扭力彈簧把板子往外推，轉到滾輪碰到底座就停：停住的角度依車上 FOUP 的方向算一次存起來
+  const gk = v.carry ? v.carry.id + ':' + v.carry.localRot : '';
+  if (v._guardKey !== gk) { v._guardKey = gk; v._guardStop = v.guards.map(pv => v.carry ? guardContact(pv, v.carry.localRot) : 0); }
+  v.guards.forEach((pv, i) => pv.rotation.y = v._guardStop[i] + (pv.userData.open - v._guardStop[i]) * v.guard);
 }
 
 // ---------- 遠處的天車：只畫簡化外形（車身＋狀態燈），所有天車合在一起畫 ----------

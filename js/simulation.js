@@ -289,7 +289,8 @@ function e84Abort(v, port) {
   }
 }
 
-// 取放貨流程：防墜板收回 → (側移伸出) → 捲揚下降 → 夾爪 → 捲揚上升 → (側移縮回) → 防墜板揮出
+// 取放貨流程：防墜板收回 → (側移伸出) → 捲揚下降 → 夾爪 → 捲揚上升 → (側移縮回) → 防墜板揮出（只有取貨後有貨才揮出）
+//   空車時防墜板平常就是收合的，所以取貨時「收回」那步會直接跳過
 function stepTransfer(v, dt) {
   if (MAINT_STATES.includes(v.state)) return stepMaintVehicle(v, dt);   // 維修區（maintenance.js）
   const port = v.op === 'pick' ? v.job.from : v.job.to;
@@ -356,9 +357,11 @@ function stepTransfer(v, dt) {
     case 'shiftIn':
       if (shiftMove(v, 0, dt)) v.state = 'guardClose';
       break;
-    case 'guardClose':
-      v.guard = Math.max(0, v.guard - dt / GUARD_TIME);
-      if (v.guard <= 0) {
+    case 'guardClose': {
+      // 有貨才把防墜板揮出托住 FOUP；放完貨（車上沒貨）防墜維持收合，直接結束
+      const gt = v.carry ? 0 : 1;
+      v.guard = gt ? Math.min(1, v.guard + dt / GUARD_TIME) : Math.max(0, v.guard - dt / GUARD_TIME);
+      if (v.guard === gt) {
         if (v.op === 'pick') { v.op = null; v.state = 'toDrop'; setTarget(v, v.job.to); }
         else if (v.noComm) {                                           // 通訊中斷：完成了但回報不出去，先記在車上（comm.js）
           v.unreported = (v.unreported || 0) + 1; v.carryReport = v.carryReport || []; v.carryReport.push(v.job);
@@ -369,6 +372,7 @@ function stepTransfer(v, dt) {
         }
       }
       break;
+    }
   }
 }
 // 沿天車前方路線找下一個匯流點（MERGE_ZONE 以內）：{ node, dn 距離, inSeg 從哪一段進去 }
