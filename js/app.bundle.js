@@ -7406,7 +7406,7 @@ function updateVisuals(t) {
     // 近的畫完整細節，遠的只畫簡化外形（被跟隨的車和透視模式一律完整）
     const near = xray || v === followed || cam.distanceTo(v.group.position) < GFX.lod;
     placeVehicle(v, near); v.group.visible = near;
-    // 狀態燈（照現場天車）：白＝待機、綠＝有任務或行駛中、綠燈閃＝取放貨中、紫燈閃＝前方有東西停車
+    // 狀態燈（照現場天車）：白＝待機、綠＝有任務或行駛中、綠燈閃＝取放貨中、紫燈閃＝前方有東西停車、紅綠交替＝歸原點中
     const blink = Math.sin(t * 9) > 0 ? 1.8 : 0.12;
     const transferring = TRANSFERRING.includes(v.state);
     const moving = ['idle', 'toPick', 'toDrop', 'toMaint'].includes(v.state);
@@ -7420,6 +7420,7 @@ function updateVisuals(t) {
     if (v.manual && !v.fault) { ledC = C.amber; ledK = 1.4; }                              // 手動模式：黃燈
     if (v.state === 'toMaint' || MAINT_STATES.includes(v.state)) { ledC = C.cyan; ledK = v.state === 'repair' ? 1.2 : 1.6 * pulse; }   // 維修區：青色
     if (v.fault) { ledC = C.red; ledK = 1.8 * pulse; }                // 異常：紅燈閃
+    if (v.homing) { ledC = Math.sin(t * 6) > 0 ? C.red : C.green; ledK = 1.6; }   // 歸原點中：紅綠交替
     if (near) {
       v.topMat.emissiveIntensity = v === followed ? 0.45 : 0;
       setLed(v.ledMat, ledC, ledK);
