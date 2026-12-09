@@ -39,8 +39,12 @@ const camera = new THREE.PerspectiveCamera(45, 1, 0.25, 900);   // near 不要�
 const controls = new THREE.OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.maxPolarAngle = Math.PI * 0.495;
-function resetView() { camera.position.set(-18, 145, 145); controls.target.set(0, 1, 2); }
-resetView();
+// 回到全廠俯瞰：平常慢慢飛回去（walk.js 的 orbitFly）；剛開啟網頁時直接設定
+function resetView(instant) {
+  const cam = new THREE.Vector3(-18, 145, 145), tgt = new THREE.Vector3(0, 1, 2);
+  if (instant) { camera.position.copy(cam); controls.target.copy(tgt); } else orbitFly(cam, tgt);
+}
+resetView(true);
 function resize() { const w = app.clientWidth, h = app.clientHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); }
 window.addEventListener('resize', resize); resize();
 

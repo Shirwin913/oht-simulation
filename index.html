@@ -107,7 +107,8 @@
       <div class="alarmBtns three"><button id="bStart" class="ok">開始比較</button><button id="bCancel">取消</button><button id="bShow">看上次結果</button></div>
       <div id="bProg" class="mut"></div></div>
     <div class="card maintBox"><div class="ch">🔧 車輛維修區（捲揚機 × 2）</div><div id="maintInfo" class="mut">空閒</div>
-      <div class="alarmBtns three"><button id="btnPm">天車送保養</button><button id="btnMaintView">看維修區 1</button><button id="btnMaintView2">看維修區 2</button></div></div>
+      <div class="alarmBtns three"><button id="btnPm">天車送保養</button><button id="btnMaintView">看維修區 1</button><button id="btnMaintView2">看維修區 2</button></div>
+      <div class="alarmBtns" style="grid-template-columns:1fr 1fr;margin-top:6px"><button id="btnMtlWalk1">🚶 人員視角：維修區 1 控制箱</button><button id="btnMtlWalk2">🚶 人員視角：維修區 2 控制箱</button></div></div>
   </div>
 
   <!-- 燈號／說明 -->
@@ -185,6 +186,7 @@
   'ntb.js',
   'ui.js',
   'walk.js',
+  'mtl.js',
   'tour.js',
   'bench.js',
   'handdemo.js',
@@ -196,7 +198,7 @@
   ];
   var dev = location.protocol === 'file:' || /[?&]dev\b/.test(location.search), t = Date.now();
   if (dev) files.forEach(function (f) { document.write('<script src="js/' + f + '?t=' + t + '"><\/script>'); });
-  else document.write('<script src="js/app.bundle.js?v=6fd185ba4892"><\/script>');
+  else document.write('<script src="js/app.bundle.js?v=e08049406d43"><\/script>');
 })();
 </script>
 </body>

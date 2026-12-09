@@ -233,7 +233,7 @@ function clearAlarm(a) {
   if (a.type === 'vehicle' || a.type === 'transfer') hmiHistoryEnd(a);
   scene.remove(a.marker);
   if (a.type === 'vehicle' || a.type === 'transfer') {
-    const v = a.target; v.fault = null; v.estop = false;
+    const v = a.target; v.fault = null; v.estop = false; v.standby = simTime + ONLINE_STANDBY;   // 剛上線：先白燈待機
     if (v.servo) Object.keys(v.servo).forEach(k => v.servo[k] = true);   // 直接按「復歸」（沒走操作介面）：伺服一起恢復
   }
   log(`✔ 復歸 ${a.info.code} ${a.label}（處理 ${fmtDur(simTime - a.start)}）`);

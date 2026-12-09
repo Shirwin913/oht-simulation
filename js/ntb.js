@@ -65,7 +65,7 @@ function updateNtbUI() {
   const select = document.getElementById('ntbSelect');
   select.innerHTML = ntbs.map((s,i) => `<option value="${i}">${s.name}</option>`).join('');
   select.onchange = () => { updateNtbUI(); ntbMessage(''); }; updateNtbUI();
-  document.getElementById('ntbView').onclick = () => { const s = ntbSelected(); setFollow(null); controls.target.set(s.x,2,s.z); camera.position.set(s.x+9,11,s.z+12); };
+  document.getElementById('ntbView').onclick = () => { const s = ntbSelected(); setFollow(null); if (walkOn) exitWalk(); orbitFly(new THREE.Vector3(s.x+9,11,s.z+12), new THREE.Vector3(s.x,2,s.z)); };   // 慢慢飛過去（walk.js）
   document.getElementById('ntbOpen').onclick = () => { const p = ntbInPort(); if (p.ntbDirection !== 'in') return ntbMessage('只能在投貨座申請開門'); if (ntbBusy(p) || p.foup || !usable(p)) return ntbMessage('Port 已佔用或正在作業，不能開門投貨'); p.gateAccess = true; ntbMessage('允許投貨，窗門下降中；完全降下後再投入 FOUP'); };
   document.getElementById('ntbClose').onclick = () => { const p = ntbInPort(); p.gateAccess = false; if (p.foup && p.foup.state === 'ntbOut') return ntbMessage('這一格正在等待人員取貨，取走後會自動升門'); ntbMessage('結束投貨許可，窗門升起封閉'); };
   document.getElementById('ntbExport').onclick = () => ntbExportEmpty(ntbOutPort());

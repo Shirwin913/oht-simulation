@@ -70,9 +70,10 @@ function e84DemoAttach(v) {
   if (!v) { D.note = '正在等一台天車接到機台的取放貨任務…'; e84DemoRender(); return; }
   D.v = v; D.port = e84DemoPort(v); D.op = v.state === 'toPick' ? 'pick' : 'drop'; D.step = -1; D.samples = []; D.done = false; D.note = '';
   setFollow(v);
-  // 鏡頭拉近到天車斜後上方
+  // 鏡頭慢慢拉近到天車斜後上方（walk.js 的 orbitFly，飛的途中一路追著車）
   v.group.getWorldPosition(tmp); tmp.y -= 1.5;
-  controls.target.copy(tmp); camera.position.set(tmp.x + 6, tmp.y + 3.2, tmp.z + 6);
+  const off = new THREE.Vector3(6, 3.2, 6);
+  orbitFly(tmp.clone().add(off), tmp.clone(), v, off);
   e84DemoRender();
 }
 function stopE84Demo(silent) {

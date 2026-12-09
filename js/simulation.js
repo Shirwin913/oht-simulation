@@ -184,7 +184,7 @@ function curveLimit(v, vTop, pa) {
 }
 
 function updateVehicle(v, dt) {
-  if (v.fault || v.manual || v.estop) { v.v = 0; v.yielding = false; v.waitT = 0; return; }   // 異常中、手動模式：停在原地等人處理（alarms.js、hmi.js）
+  if (v.fault || v.manual || v.estop || v.standby > simTime) { v.v = 0; v.yielding = false; v.waitT = 0; return; }   // 異常中、手動模式：停在原地等人處理（alarms.js、hmi.js）；剛上線：白燈待機一下
   if (v.state === 'grip' && v.op === 'pick' && v.job && v.job.foup.foreign) { raiseTransferFault(v, { tension: true, autoFail: true }); return; }   // FOUP 上有異物：夾爪頂到
   if (pendingTransferFault && pendingTransferFault.tension) { if (v.state === 'grip' && v.op === 'pick') { raiseTransferFault(v); return; } }
   else if (pendingTransferFault && (pendingTransferFault.clawUnknown ? v.state === 'release' && v.carry : v.state === 'grip' || v.state === 'release')) { raiseTransferFault(v); return; }
@@ -231,7 +231,7 @@ function updateVehicle(v, dt) {
     if (v.target && !v.route.length && v.seg === v.target.seg && v.target.d - v.d < 0.003) {
       v.d = v.target.d; v.v = 0; v.target = null;
       if (st === 'idle') { v.parked = true; return; }                 // 到了休息位置：停車
-      if (st === 'toMaint') { v.state = 'maintLower'; log(`🔧 ${v.id} 到達捲揚機，連同軌道一起降到地面`); return; }
+      if (st === 'toMaint') { mtlArrive(v); return; }                  // 停到捲揚機台面上，接下來由 MTL 控制（mtl.js）
       if (st === 'toPick') { v.op = 'pick'; waitSum += simTime - v.job.created; waitN++; v.job.pickedAt = simTime;
         waitByPri[v.job.pri][0] += simTime - v.job.created; waitByPri[v.job.pri][1]++; if (benchWaits) benchWaits.push(simTime - v.job.created); }
       else v.op = 'drop';
@@ -386,6 +386,7 @@ function findNextMerge(v) {
   return null;
 }
 function stepVehicles(dt) {
+  mtlTick(dt);                                                          // 維修區 MTL：台面升降、自動流程（mtl.js）
   for (const v of vehicles) v.nextMerge = v.parked ? null : findNextMerge(v);   // 休息中的車不搶匯流鎖
   // 鎖的持有者整台車通過匯流點（或改走別條路）後釋放
   for (const n of mergeNodes) if (n.lock) {
@@ -518,7 +519,7 @@ function dispatch() {
     }
   }
   // 2. 派車：每筆任務派給沿軌道最近的閒置天車（先建立的任務先派）
-  const idle = vehicles.filter(v => v.state === 'idle' && !v.maintReq && !v.fault && !v.offline && !v.manual && commOk(v));   // 通訊中斷的車收不到指令   // 下線的車不派任務   // 排隊等維修的車不派任務
+  const idle = vehicles.filter(v => v.state === 'idle' && !v.maintReq && !v.fault && !v.offline && !v.manual && !(v.standby > simTime) && commOk(v));   // 通訊中斷的車收不到指令   // 下線的車不派任務   // 排隊等維修的車不派任務
   const order = jobs.filter(j => !j.vehicle).sort((a, b) => b.pri - a.pri || a.created - b.created);   // 特急 → 急件 → 一般，同級先來先派
   if (DISPATCH_MODE === 'auto') return autoAssign(idle, order);
   for (const job of order) {

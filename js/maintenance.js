@@ -52,29 +52,74 @@ function buildLifter(LI) {
   // 捲揚機的控制電箱：放在 Bay 中間走道上，正面朝走道（背對活動軌道）；人員在這裡操作升降
   //   電箱自己一個群組（轉 180°），裡面的座標：正面在 -z
   const cg = new THREE.Group(); cg.position.set(-0.9, 0, 2.3); cg.rotation.y = Math.PI; g.add(cg); g.updateMatrixWorld(true);
-  const KX = 0, KZ = 0, KW = 0.8, KH = 1.85, KD = 0.5, KF = KZ - KD / 2;   // KF＝正面的 z
-  b.add(new THREE.BoxGeometry(KW, 0.1, KD - 0.04), 0x2b2f36, cg, KX, 0.05, KZ);                      // 底座
-  b.add(new THREE.BoxGeometry(KW, KH, KD), 0xbfc6cc, cg, KX, 0.1 + KH / 2, KZ);                     // 箱體
-  b.add(new THREE.BoxGeometry(KW + 0.04, 0.04, KD + 0.04), 0xa9b1b8, cg, KX, 0.1 + KH + 0.02, KZ);  // 頂蓋
-  b.add(new THREE.BoxGeometry(0.008, KH - 0.12, 0.012), 0x8f989f, cg, KX, 0.1 + KH / 2, KF - 0.004); // 兩扇門中間的縫
-  [-1, 1].forEach(k => b.add(new THREE.BoxGeometry(0.025, 0.14, 0.03), 0x3a4048, cg, KX + k * 0.06, 0.95, KF - 0.015));   // 門把
-  b.add(new THREE.BoxGeometry(0.3, 0.2, 0.012), 0xdfe3e6, cg, KX - 0.2, 0.45, KF - 0.006);          // 下方散熱口
-  for (let i = 0; i < 5; i++) b.add(new THREE.BoxGeometry(0.26, 0.012, 0.014), 0x8f989f, cg, KX - 0.2, 0.38 + i * 0.035, KF - 0.01);
-  b.add(new THREE.BoxGeometry(0.36, 0.07, 0.012), 0xf3f4f6, cg, KX + 0.18, 1.82, KF - 0.006);       // 銘牌
-  // 正面：操作螢幕、按鈕（綠＝上升、黃＝下降、白＝重置）、紅色急停（黃色底座）
-  const panel = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.24, 0.02), new THREE.MeshStandardMaterial({ color: 0x0b1a26, emissive: 0x1d6fa5, emissiveIntensity: 0.6 }));
-  panel.position.set(KX - 0.16, 1.45, KF - 0.012); cg.add(panel);
-  const btnGeo = new THREE.CylinderGeometry(0.028, 0.028, 0.03, 16).rotateX(Math.PI / 2);
-  [[0x22c55e, 0.14, 1.52], [0xf59e0b, 0.24, 1.52], [0xe5e7eb, 0.14, 1.4], [0x3b82f6, 0.24, 1.4]].forEach(([c, dx, y]) => {
-    const m = new THREE.Mesh(btnGeo, new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.35 })); m.position.set(KX + dx, y, KF - 0.016); cg.add(m);
+  // 照現場照片：淺灰色落地櫃、左窄右寬兩扇門；右門上方一台大觸控螢幕（黑框），下面一排綠燈、紅色按鈕、橘色電源燈，
+  //   再下面兩顆藍色按鈕和 EMO（紅色蘑菇頭、黃色護罩、上面紅色牌子）；左門上方一個紅色七段顯示的數字表頭，門中間有警告貼紙；兩扇門在縫的兩邊各一個鍍鉻把手
+  const KX = 0, KZ = 0, KW = 1.0, KH = 2.0, KD = 0.5, KF = KZ - KD / 2;   // KF＝正面的 z
+  const ux = u => KX - u;                                                   // 從正面看往右 u 公尺（群組轉了 180°，所以 x 要反過來）
+  const FZ = KF - 0.008, SEAM = -0.15, Y0 = 0.1;                            // FZ＝門板表面；SEAM＝兩扇門的縫（左門窄、右門寬）
+  b.add(new THREE.BoxGeometry(KW, Y0, KD - 0.04), 0x2b2f36, cg, KX, Y0 / 2, KZ);                     // 底座
+  b.add(new THREE.BoxGeometry(KW, KH, KD), 0xc4c8cb, cg, KX, Y0 + KH / 2, KZ);                      // 箱體
+  b.add(new THREE.BoxGeometry(KW + 0.02, 0.03, KD + 0.02), 0xb3b8bc, cg, KX, Y0 + KH + 0.015, KZ);  // 頂蓋
+  const doorH = KH - 0.05;
+  [[-0.49, SEAM - 0.003], [SEAM + 0.003, 0.49]].forEach(([u0, u1]) =>                                // 兩扇門板（比箱體凸出一點）
+    b.add(new THREE.BoxGeometry(u1 - u0, doorH, 0.008), 0xd3d6d8, cg, ux((u0 + u1) / 2), Y0 + KH / 2, KF - 0.004));
+  b.add(new THREE.BoxGeometry(0.006, doorH, 0.006), 0x7d858b, cg, ux(SEAM), Y0 + KH / 2, KF - 0.003);   // 門縫
+  [SEAM - 0.06, SEAM + 0.065].forEach(u => {                                                        // 鍍鉻把手（門縫兩邊）
+    b.add(new THREE.BoxGeometry(0.034, 0.17, 0.012), 0xd5d9dc, cg, ux(u), 0.78, FZ - 0.006);
+    b.add(new THREE.BoxGeometry(0.018, 0.13, 0.006), 0x6b7177, cg, ux(u), 0.78, FZ - 0.013);
   });
-  b.add(new THREE.CylinderGeometry(0.06, 0.06, 0.012, 24).rotateX(Math.PI / 2), 0xfacc15, cg, KX + 0.19, 1.2, KF - 0.006);   // 急停底座
-  const estop = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 0.05, 24).rotateX(Math.PI / 2), mat(0xdc2626, { roughness: 0.35 }));
-  estop.position.set(KX + 0.19, 1.2, KF - 0.035); cg.add(estop);
-  [-0.06, 0.06].forEach((dx, i) => {                                                               // 電源燈、運轉燈
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.02, 14).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: i ? 0x22c55e : 0xffffff, emissive: i ? 0x22c55e : 0xffffff, emissiveIntensity: 0.8 }));
-    m.position.set(KX - 0.16 + dx, 1.65, KF - 0.01); cg.add(m);
-  });
+  // 小牌子、貼紙、表頭的字：畫在小畫布上
+  const plate = (draw, u, y, w, h, z = FZ - 0.001, px = 256) => {
+    const c = document.createElement('canvas'); c.width = px; c.height = Math.round(px * h / w); const x = c.getContext('2d'); draw(x, c.width, c.height);
+    const t = new THREE.CanvasTexture(c); t.anisotropy = 4;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t, toneMapped: false })); m.rotation.y = Math.PI; m.position.set(ux(u), y, z); cg.add(m);
+    return { c, x, t, m };
+  };
+  const word = (txt, bg, fg, size = 0.62) => (x, w, h) => { x.fillStyle = bg; x.fillRect(0, 0, w, h); x.fillStyle = fg; x.textAlign = 'center'; x.textBaseline = 'middle';
+    const ls = txt.split('\n'); x.font = `bold ${Math.round(h * size / ls.length)}px "Microsoft JhengHei",sans-serif`; ls.forEach((s, i) => x.fillText(s, w / 2, h * (i + 0.5) / ls.length)); };
+  // 觸控螢幕：黑框（mtl.js 把畫面貼在前面）
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.38, 0.02), new THREE.MeshStandardMaterial({ color: 0x1a1d21, roughness: 0.4 }));
+  panel.position.set(ux(0.17), 1.58, FZ - 0.01); cg.add(panel);
+  // 螢幕下面的燈和按鈕（燈：綠＝運轉、紅＝異常、橘＝電源；字是照片上看不清楚，照一般控制盤的用法標的）
+  const lens = (r, d) => new THREE.CylinderGeometry(r, r, d, 24).rotateX(Math.PI / 2);
+  const lamp = (u, y, color, on) => {
+    b.add(lens(0.032, 0.012), 0x9aa1a7, cg, ux(u), y, FZ - 0.006);                                    // 外圈
+    const m = new THREE.Mesh(lens(0.024, 0.02), new THREE.MeshStandardMaterial({ color: new THREE.Color(color).multiplyScalar(0.3), emissive: color, emissiveIntensity: on ? 1.4 : 0.08, roughness: 0.3 }));   // 底色暗、亮不亮看 emissive
+    m.position.set(ux(u), y, FZ - 0.016); cg.add(m); return m.material;
+  };
+  const ROW1 = 1.2, ROW2 = 0.99, C1 = 0.0, C2 = 0.15, C3 = 0.3;
+  plate(word('運轉指示', '#eef0f1', '#222'), C1, ROW1 + 0.055, 0.07, 0.022);
+  plate(word('異常停止', '#eef0f1', '#222'), C2, ROW1 + 0.055, 0.07, 0.022);
+  plate(word('電源', '#eef0f1', '#222'), C3, ROW1 + 0.055, 0.07, 0.022);
+  const runLamp = lamp(C1, ROW1, 0x22e04a, true);
+  b.add(new THREE.BoxGeometry(0.06, 0.06, 0.01), 0xb9bec2, cg, ux(C2), ROW1, FZ - 0.005);           // 紅色按鈕（方形底座）
+  const alarmLamp = lamp(C2, ROW1, 0x8e1010, false);
+  lamp(C3, ROW1, 0xff6a00, true).emissiveIntensity = 0.75;                                                                 // 電源燈：一直亮
+  plate(word('異常復歸', '#eef0f1', '#222'), C1, ROW2 + 0.05, 0.07, 0.022);
+  plate(word('警報停止', '#eef0f1', '#222'), C2, ROW2 + 0.05, 0.07, 0.022);
+  [C1, C2].forEach(u => { b.add(lens(0.028, 0.012), 0x9aa1a7, cg, ux(u), ROW2, FZ - 0.006); b.add(lens(0.019, 0.022), 0x1f5fd6, cg, ux(u), ROW2, FZ - 0.017); });   // 藍色按鈕
+  // EMO：紅色牌子、黃色護罩、紅色蘑菇頭
+  plate(word('EMO\n緊急停止', '#d42a2a', '#fff', 0.78), C3, ROW1 - 0.1, 0.12, 0.045);
+  b.add(new THREE.BoxGeometry(0.1, 0.17, 0.012), 0xf2c21b, cg, ux(C3), ROW2 - 0.03, FZ - 0.006);    // 護罩底板
+  [-1, 1].forEach(k => b.add(new THREE.BoxGeometry(0.014, 0.17, 0.06), 0xf2c21b, cg, ux(C3 + k * 0.043), ROW2 - 0.03, FZ - 0.036));   // 護罩兩側
+  // 蘑菇頭（可以按：人員視角點它＝按下並卡住，再點一次＝旋轉復歸；mtl.js 的 mtlEmo）
+  const emoG = new THREE.Group(); cg.add(emoG);
+  const emoBtn = new THREE.Mesh(lens(0.045, 0.045), mat(0xd42a2a, { roughness: 0.35 })); emoBtn.position.set(ux(C3), ROW2 - 0.03, FZ - 0.035); emoG.add(emoBtn);
+  const emoTxt = plate(word('EMO', '#d42a2a', '#fff', 0.85), C3, ROW2 - 0.03, 0.07, 0.03, FZ - 0.0585, 128); emoG.add(emoTxt.m);
+  // 左門：數字表頭（紅色七段顯示＋四顆藍色小按鍵），上面一張小標籤
+  b.add(new THREE.BoxGeometry(0.15, 0.08, 0.03), 0x15171a, cg, ux(-0.37), 1.48, FZ - 0.015);
+  plate(word('位置顯示器', '#eef0f1', '#222'), -0.37, 1.545, 0.08, 0.02);
+  const meter = plate((x, w, h) => { x.fillStyle = '#120404'; x.fillRect(0, 0, w, h); }, -0.37, 1.492, 0.12, 0.035, FZ - 0.031);
+  [-0.045, -0.015, 0.015, 0.045].forEach(du => b.add(new THREE.BoxGeometry(0.018, 0.012, 0.004), 0x2a62c9, cg, ux(-0.37 + du), 1.458, FZ - 0.032));
+  // 警告貼紙（左門中間）
+  plate((x, w, h) => {
+    x.fillStyle = '#f4f4f2'; x.fillRect(0, 0, w, h); x.fillStyle = '#d42a2a'; x.fillRect(4, 4, w * 0.36, h * 0.16); x.fillRect(w * 0.62, 4, w * 0.36 - 4, h * 0.16);
+    x.fillStyle = '#f2c21b'; x.strokeStyle = '#111'; x.lineWidth = 3; const cx = w / 2, cy = h * 0.58, r = h * 0.3;
+    x.beginPath(); x.moveTo(cx, cy - r); x.lineTo(cx + r, cy + r * 0.75); x.lineTo(cx - r, cy + r * 0.75); x.closePath(); x.fill(); x.stroke();
+    x.fillStyle = '#111'; x.font = `bold ${Math.round(r)}px sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('⚡', cx, cy + r * 0.2);
+    x.fillStyle = '#777'; for (let i = 0; i < 4; i++) { x.fillRect(10, h * 0.32 + i * h * 0.14, w * 0.3, 4); x.fillRect(w * 0.66, h * 0.32 + i * h * 0.14, w * 0.3, 4); }
+  }, -0.31, 0.95, 0.13, 0.065);
+  const cab = { runLamp, alarmLamp, meter, meterText: '', emoG, emoHit: [emoBtn, emoTxt.m] };
   const kLabel = makeLabel(`${LI.name} 控制箱`, { scale: 0.55, w: 280, bg: 'rgba(51,65,85,.9)' }); kLabel.position.set(KX, 0.1 + KH + 0.35, KZ); cg.add(kLabel); labels.push(kLabel);
   scene.add(b.build(vcMat({ metalness: 0.35, roughness: 0.55 })));
 
@@ -120,7 +165,7 @@ function buildLifter(LI) {
   label.position.set(f.x, TOP + 1.4, f.z); scene.add(label); labels.push(label);
   const status = makeLabel('空閒', { scale: 1.2, w: 320, bg: 'rgba(15,23,42,.85)', fg: '#67e8f9' });
   status.position.set(f.x, TOP + 0.85, f.z); scene.add(status); labels.push(status);
-  return { g, carrier, chains, beaconMat, status, TOP, x: f.x, z: f.z, lastText: '' };
+  return { g, carrier, chains, beaconMat, status, TOP, x: f.x, z: f.z, lastText: '', panel, cab };   // panel：MTL 觸控螢幕裝在這裡（mtl.js）
 }
 LIFTERS.forEach(L => L.vis = buildLifter(L));
 
@@ -133,7 +178,7 @@ function updateMaintVisuals(t) {
       const len = Math.max(0.01, top - bot); c.position.set(c.userData.x, (top + bot) / 2, c.userData.z); c.scale.y = len;
       c.material.map.repeat.set(1, len * 12); c.material.map.offset.y = -bot * 12;   // 齒的間距固定，皮帶動的時候齒跟著動
     }
-    const v = L.busy, moving = v && (v.state === 'maintLower' || v.state === 'maintRaise');
+    const v = L.busy, moving = L.mtl.mv && !mtlFrozen(L.mtl);   // 空台面手動升降也會閃
     LF.beaconMat.emissiveIntensity = moving ? (Math.sin(t * 10) > 0 ? 2 : 0.1) : (v && v.state === 'repair' ? 0.4 : 0);
     const txt = lifterText(L);
     if (txt !== LF.lastText) { LF.lastText = txt; LF.status.userData.draw(txt); }
@@ -142,8 +187,10 @@ function updateMaintVisuals(t) {
 // 一台捲揚機現在在做什麼
 function lifterText(L) {
   const v = L.busy;
-  if (!v) return '空閒';
-  const s = { toMaint: '前往中', maintLower: '下降中', repair: `維修中 ${fmtDur(v.timer)}`, maintRaise: '上升中' }[v.state] || '';
+  if (!v) return L.mtl && !mtlOnline(L.mtl) ? `空閒（MTL ${L.mtl.mode === 'manual' ? '手動模式' : '本地控制／停止'}）` : '空閒';
+  const ground = L.rail >= 0.999;
+  const s = { toMaint: '前往中', maintLower: '下降中', maintRaise: '上升中',
+    repair: !ground ? '在台面上' : v.maintReq === 'call' ? '在地面（人員叫車）' : `維修中 ${fmtDur(v.timer)}` }[v.state] || '';
   return `${v.id} ${s}`;
 }
 function maintStatusText() {
@@ -152,7 +199,7 @@ function maintStatusText() {
 // 離天車沿軌道最近的空捲揚機（都在忙就回傳 null）
 function nearestFreeLifter(v) {
   let best = null, bd = Infinity;
-  for (const L of LIFTERS) if (!L.busy) { const d = planRoute(v, L.seg, L.d).dist; if (d < bd) { bd = d; best = L; } }
+  for (const L of LIFTERS) if (!L.busy && mtlReady(L)) { const d = planRoute(v, L.seg, L.d).dist; if (d < bd) { bd = d; best = L; } }
   return best;
 }
 const distToLifter = v => Math.min(...LIFTERS.map(L => planRoute(v, L.seg, L.d).dist));
@@ -216,32 +263,10 @@ function stepMaintQueue() {
     log(`🔧 ${v.id} 前往${L.name}（${L.bay.name}）`);
   }
 }
-// 捲揚機上的天車：下降 → 地面維修 → 上升
+// 捲揚機台面上的天車：升降、維修倒數、送回軌道都由 MTL 控制（mtl.js 的 mtlTick），車只要跟著台面高度
 function stepMaintVehicle(v, dt) {
   v.v = 0;
-  switch (v.state) {
-    case 'maintLower':
-      v.lift = Math.min(1, (v.lift || 0) + dt / LIFT_TIME); v.lifter.rail = v.lift;
-      if (v.lift >= 1) {
-        v.state = 'repair';
-        v.timer = (v.maintReq === 'pm' ? PM_TIME : REPAIR_TIME) * (0.75 + rndA() * 0.5);
-        log(`🔧 ${v.id} 已降到地面，開始${v.maintReq === 'pm' ? '定期保養' : '維修'}`);
-      }
-      break;
-    case 'repair':
-      v.timer -= dt;
-      if (v.timer <= 0) { v.timer = 0; v.state = 'maintRaise'; log(`🔧 ${v.id} ${v.maintReq === 'pm' ? '保養' : '維修'}完成，捲揚機上升`); }
-      break;
-    case 'maintRaise':
-      v.lift = Math.max(0, v.lift - dt / LIFT_TIME); v.lifter.rail = v.lift;
-      if (v.lift <= 0) {
-        v.lift = 0; v.lifter.rail = 0; v.lifter.busy = null; v.lifter = null; maintDone++;
-        v.state = 'idle'; v.maintReq = null; v.route = []; v.target = null; v.pushed = false;
-        if (v.offline) log(`✔ ${v.id} 回到軌道，保養完成；仍是下線狀態，確認沒問題後請切上線`);
-        else log(`✔ ${v.id} 回到軌道，重新上線`);
-      }
-      break;
-  }
+  if (v.lifter) v.lift = v.lifter.rail;
 }
 
 // ---------- 說明卡 ----------
@@ -257,14 +282,16 @@ function renderMaintCard() {
     <h4>要注意的地方</h4><ul class="impact"><li>全廠有 ${LIFTERS.length} 個維修區，每一台捲揚機一次只能修一台：軌道降下去時那段是斷的。排隊的車會被叫去離自己最近、空著的那一台</li>
     <li>排隊中的車照常在線上巡航，但不會派新任務，所以線上能用的車會變少</li>
     <li>升降中和車在地面時，黃黑警示範圍內禁止進入；實際作業要先上鎖掛牌（LOTO）</li></ul>
+    <h4>MTL 觸控螢幕</h4><p>控制箱正面的螢幕可以操作：用「人員視角」走到控制箱前點螢幕（俯瞰時點螢幕會自動走過去）。自動模式＋運轉啟動時可以用「人員叫車操作」輸入車號 Car out／Car in；切手動模式可以自己操作 ALN、HID、STP(B) 和上下定位，這時系統不會派車到這台。</p>
     <p class="mut">實務上故障車常常要先切手動模式，由人員慢慢開到維修區。以上為通用做法，實際以各廠 SOP 為準。</p>
-    <div class="btns">${LIFTERS.map(L => `<button data-mv="${L.no - 1}">看${L.name}</button>`).join('')}${busy.map(L => `<button data-mf="${L.no - 1}">跟隨 ${L.busy.id}</button>`).join('')}<button id="mcPm" class="ok">送一台去保養</button></div>`;
+    <div class="btns">${LIFTERS.map(L => `<button data-mv="${L.no - 1}">看${L.name}</button><button data-mw="${L.no - 1}">🚶 ${L.name}控制箱</button>`).join('')}${busy.map(L => `<button data-mf="${L.no - 1}">跟隨 ${L.busy.id}</button>`).join('')}<button id="mcPm" class="ok">送一台去保養</button></div>`;
   c.style.display = 'block';
   document.getElementById('acClose').onclick = closeMaintCard;
   c.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => focusMaint(LIFTERS[+b.dataset.mv]));
+  c.querySelectorAll('[data-mw]').forEach(b => b.onclick = () => { closeMaintCard(); mtlApproach(LIFTERS[+b.dataset.mw]); });   // 人員視角站到控制箱螢幕前（mtl.js）
   c.querySelectorAll('[data-mf]').forEach(b => b.onclick = () => { const v = LIFTERS[+b.dataset.mf].busy; if (v) setFollow(v); });
   document.getElementById('mcPm').onclick = () => { sendPm(); renderMaintCard(); };
 }
 function openMaintCard() { if (openAlarm) closeAlarmCard(); maintCardOpen = true; renderMaintCard(); }
 function closeMaintCard() { maintCardOpen = false; document.getElementById('alarmCard').style.display = 'none'; }
-function focusMaint(L = LIFTERS[0]) { const LF = L.vis; setFollow(null); controls.target.set(LF.x, 2.5, LF.z); camera.position.set(LF.x + 9, 9, LF.z + 11); }
+function focusMaint(L = LIFTERS[0]) { const LF = L.vis; setFollow(null); if (walkOn) exitWalk(); orbitFly(new THREE.Vector3(LF.x + 9, 9, LF.z + 11), new THREE.Vector3(LF.x, 2.5, LF.z)); }

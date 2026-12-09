@@ -275,6 +275,12 @@ function holdBlock(v, ax, dir) {                                         // 回�
   if (ax === 'walk') {
     if (!ON_HOME(v)) return '捲揚／側移不在原點，禁止走行（會撞到東西）';
     if (v.guard > 0.01 && v.carry) return '有貨時防墜要先「伸出」才能走行';
+    if (v.lifter && MAINT_STATES.includes(v.state)) {                    // 停在維修區 MTL 台面上：台面要接回軌道才能開走（mtl.js）
+      const L = v.lifter, M = L.mtl;
+      if (L.rail > 0.0005 || M.mv) return 'MTL 台面不在上定位，不能走行';
+      if (M.hid !== 'out') return 'MTL 的 HID 取電器縮回，天車沒有電不能走行';
+      if (M.aln !== 'clamp' || M.stp !== 'in') return 'MTL 的 ALN 沒夾緊／STP(B) 擋著，不能走行';
+    }
   }
   if (ax === 'hoist') {
     if (Math.abs(v.shift) > 0.002 && Math.abs(v.shift) < STB_OFFSET - 0.01) return '側移在半途，捲揚不能動';
@@ -628,7 +634,7 @@ function hmiAuto(v, a) {
     }
   }
   if (v.target) { const target = v.target; const plan = planRoute(v, target.seg, target.d); if (plan.route === null) return hmiMsg('無法重新規劃自動路線'); v.route = plan.route; } else v.route = [];
-  v.manual = false; v.manTouched = false; v.man = {};
+  v.manual = false; v.manTouched = false; v.man = {}; v.standby = simTime + ONLINE_STANDBY;   // 剛上線：先白燈待機，再接任務
   log(`🛠 ${v.id} 切自動，恢復運行${transferring ? '（重新執行取放貨）' : ''}`);
   hmiMsg('已切自動，天車恢復運行 ✔');
 }
@@ -644,7 +650,7 @@ function hmiData(v) {
   const p = v.group.position, a = vAlarm(v), j = v.job;
   return {
     a, code: a && !a.codeCleared ? a.info.code : '0',
-    status: v.estop ? '緊急停止' : a && a.autoRec ? '自動復歸中' : a && !a.codeCleared ? '異常停止' : a ? '手動復歸中' : v.homing ? '歸原點中' : v.manual ? '手動模式' : v.state === 'idle' ? (v.parked ? '自動待機' : '自動巡航') : TRANSFERRING.includes(v.state) ? '自動取放中' : '自動運行',
+    status: v.estop ? '緊急停止' : a && a.autoRec ? '自動復歸中' : a && !a.codeCleared ? '異常停止' : a ? '手動復歸中' : v.homing ? '歸原點中' : v.manual ? '手動模式' : v.standby > simTime ? '自動待機（剛上線）' : v.state === 'idle' ? (v.parked ? '自動待機' : '自動巡航') : TRANSFERRING.includes(v.state) ? '自動取放中' : '自動運行',
     cmd: j ? `T${String(j.id).padStart(6, '0')}` : '—', step: stateText(v), mode: v.manual ? 'Manual 模式' : 'Auto 模式',
     from: j ? j.from.name : '—', to: j ? j.to.name : '—', moveTo: v.target ? `${10000 + v.target.seg.to.id}` : '—', lot: j ? j.foup.id : '—',
     run: v.v > 0.02 ? 'moving' : 'stop', addr: 10000 + v.seg.to.id, sect: 1000 + v.seg.id, dist: Math.round(v.d * 1000),

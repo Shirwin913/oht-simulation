@@ -57,6 +57,8 @@ let followed = null;
 
 // 自動復歸：天車異常後先自己重試 AUTO_REC_TIME 秒，成功機率依異常碼（急停不會自動復歸）
 const AUTO_REC_TIME = 6;
+// 復歸上線（或手動切自動）後，天車先白燈待機 ONLINE_STANDBY 秒，之後才接任務／繼續跑（綠燈）
+const ONLINE_STANDBY = 3;
 // 0＝不會自動復歸：機台訊號問題（E-204）、碰撞（E-108）、跟貨物安全有關的取放異常、無法賦歸（E-109）
 const AUTO_REC_P = { 'E-109': 0, 'E-105': 0.6, 'E-204': 0, 'E-205': 0, 'E-206': 0, 'E-106': 0.3, 'E-107': 0.2, 'E-108': 0, 'E-101': 0.5, 'E-102': 0.7, 'E-103': 0.6, 'E-201': 0, 'E-202': 0, 'E-203': 0 };
 
@@ -395,8 +397,12 @@ const camera = new THREE.PerspectiveCamera(45, 1, 0.25, 900);   // near 不要�
 const controls = new THREE.OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.maxPolarAngle = Math.PI * 0.495;
-function resetView() { camera.position.set(-18, 145, 145); controls.target.set(0, 1, 2); }
-resetView();
+// 回到全廠俯瞰：平常慢慢飛回去（walk.js 的 orbitFly）；剛開啟網頁時直接設定
+function resetView(instant) {
+  const cam = new THREE.Vector3(-18, 145, 145), tgt = new THREE.Vector3(0, 1, 2);
+  if (instant) { camera.position.copy(cam); controls.target.copy(tgt); } else orbitFly(cam, tgt);
+}
+resetView(true);
 function resize() { const w = app.clientWidth, h = app.clientHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); }
 window.addEventListener('resize', resize); resize();
 
@@ -2434,8 +2440,8 @@ function updateProcessUI() {
   document.getElementById('processView').onclick=()=>{
     const p=ports.find(p=>p.id===Number(sel.value)); if(!p) return; setFollow(null);
     const dx=Math.cos(p.rot), dz=-Math.sin(p.rot);
-    controls.target.set(p.x+dx*.2,1.4,p.z+dz*.2);
-    camera.position.set(p.x-dx*2.0-dz*1.7,2.15,p.z-dz*2.0+dx*1.7);
+    if(walkOn) exitWalk();
+    orbitFly(new THREE.Vector3(p.x-dx*2.0-dz*1.7,2.15,p.z-dz*2.0+dx*1.7), new THREE.Vector3(p.x+dx*.2,1.4,p.z+dz*.2));   // 慢慢飛過去（walk.js）
   };
   sel.onchange=updateProcessUI;
   // Load Port 模式：Manual 時 HO_AVBL 關掉（機台端 E84 只剩 ES、PWR 亮），派車系統不會派車過來；取放到一半切 Manual 會報 E-204
@@ -3072,7 +3078,7 @@ function curveLimit(v, vTop, pa) {
 }
 
 function updateVehicle(v, dt) {
-  if (v.fault || v.manual || v.estop) { v.v = 0; v.yielding = false; v.waitT = 0; return; }   // 異常中、手動模式：停在原地等人處理（alarms.js、hmi.js）
+  if (v.fault || v.manual || v.estop || v.standby > simTime) { v.v = 0; v.yielding = false; v.waitT = 0; return; }   // 異常中、手動模式：停在原地等人處理（alarms.js、hmi.js）；剛上線：白燈待機一下
   if (v.state === 'grip' && v.op === 'pick' && v.job && v.job.foup.foreign) { raiseTransferFault(v, { tension: true, autoFail: true }); return; }   // FOUP 上有異物：夾爪頂到
   if (pendingTransferFault && pendingTransferFault.tension) { if (v.state === 'grip' && v.op === 'pick') { raiseTransferFault(v); return; } }
   else if (pendingTransferFault && (pendingTransferFault.clawUnknown ? v.state === 'release' && v.carry : v.state === 'grip' || v.state === 'release')) { raiseTransferFault(v); return; }
@@ -3119,7 +3125,7 @@ function updateVehicle(v, dt) {
     if (v.target && !v.route.length && v.seg === v.target.seg && v.target.d - v.d < 0.003) {
       v.d = v.target.d; v.v = 0; v.target = null;
       if (st === 'idle') { v.parked = true; return; }                 // 到了休息位置：停車
-      if (st === 'toMaint') { v.state = 'maintLower'; log(`🔧 ${v.id} 到達捲揚機，連同軌道一起降到地面`); return; }
+      if (st === 'toMaint') { mtlArrive(v); return; }                  // 停到捲揚機台面上，接下來由 MTL 控制（mtl.js）
       if (st === 'toPick') { v.op = 'pick'; waitSum += simTime - v.job.created; waitN++; v.job.pickedAt = simTime;
         waitByPri[v.job.pri][0] += simTime - v.job.created; waitByPri[v.job.pri][1]++; if (benchWaits) benchWaits.push(simTime - v.job.created); }
       else v.op = 'drop';
@@ -3274,6 +3280,7 @@ function findNextMerge(v) {
   return null;
 }
 function stepVehicles(dt) {
+  mtlTick(dt);                                                          // 維修區 MTL：台面升降、自動流程（mtl.js）
   for (const v of vehicles) v.nextMerge = v.parked ? null : findNextMerge(v);   // 休息中的車不搶匯流鎖
   // 鎖的持有者整台車通過匯流點（或改走別條路）後釋放
   for (const n of mergeNodes) if (n.lock) {
@@ -3406,7 +3413,7 @@ function dispatch() {
     }
   }
   // 2. 派車：每筆任務派給沿軌道最近的閒置天車（先建立的任務先派）
-  const idle = vehicles.filter(v => v.state === 'idle' && !v.maintReq && !v.fault && !v.offline && !v.manual && commOk(v));   // 通訊中斷的車收不到指令   // 下線的車不派任務   // 排隊等維修的車不派任務
+  const idle = vehicles.filter(v => v.state === 'idle' && !v.maintReq && !v.fault && !v.offline && !v.manual && !(v.standby > simTime) && commOk(v));   // 通訊中斷的車收不到指令   // 下線的車不派任務   // 排隊等維修的車不派任務
   const order = jobs.filter(j => !j.vehicle).sort((a, b) => b.pri - a.pri || a.created - b.created);   // 特急 → 急件 → 一般，同級先來先派
   if (DISPATCH_MODE === 'auto') return autoAssign(idle, order);
   for (const job of order) {
@@ -3709,7 +3716,7 @@ function clearAlarm(a) {
   if (a.type === 'vehicle' || a.type === 'transfer') hmiHistoryEnd(a);
   scene.remove(a.marker);
   if (a.type === 'vehicle' || a.type === 'transfer') {
-    const v = a.target; v.fault = null; v.estop = false;
+    const v = a.target; v.fault = null; v.estop = false; v.standby = simTime + ONLINE_STANDBY;   // 剛上線：先白燈待機
     if (v.servo) Object.keys(v.servo).forEach(k => v.servo[k] = true);   // 直接按「復歸」（沒走操作介面）：伺服一起恢復
   }
   log(`✔ 復歸 ${a.info.code} ${a.label}（處理 ${fmtDur(simTime - a.start)}）`);
@@ -3857,29 +3864,74 @@ function buildLifter(LI) {
   // 捲揚機的控制電箱：放在 Bay 中間走道上，正面朝走道（背對活動軌道）；人員在這裡操作升降
   //   電箱自己一個群組（轉 180°），裡面的座標：正面在 -z
   const cg = new THREE.Group(); cg.position.set(-0.9, 0, 2.3); cg.rotation.y = Math.PI; g.add(cg); g.updateMatrixWorld(true);
-  const KX = 0, KZ = 0, KW = 0.8, KH = 1.85, KD = 0.5, KF = KZ - KD / 2;   // KF＝正面的 z
-  b.add(new THREE.BoxGeometry(KW, 0.1, KD - 0.04), 0x2b2f36, cg, KX, 0.05, KZ);                      // 底座
-  b.add(new THREE.BoxGeometry(KW, KH, KD), 0xbfc6cc, cg, KX, 0.1 + KH / 2, KZ);                     // 箱體
-  b.add(new THREE.BoxGeometry(KW + 0.04, 0.04, KD + 0.04), 0xa9b1b8, cg, KX, 0.1 + KH + 0.02, KZ);  // 頂蓋
-  b.add(new THREE.BoxGeometry(0.008, KH - 0.12, 0.012), 0x8f989f, cg, KX, 0.1 + KH / 2, KF - 0.004); // 兩扇門中間的縫
-  [-1, 1].forEach(k => b.add(new THREE.BoxGeometry(0.025, 0.14, 0.03), 0x3a4048, cg, KX + k * 0.06, 0.95, KF - 0.015));   // 門把
-  b.add(new THREE.BoxGeometry(0.3, 0.2, 0.012), 0xdfe3e6, cg, KX - 0.2, 0.45, KF - 0.006);          // 下方散熱口
-  for (let i = 0; i < 5; i++) b.add(new THREE.BoxGeometry(0.26, 0.012, 0.014), 0x8f989f, cg, KX - 0.2, 0.38 + i * 0.035, KF - 0.01);
-  b.add(new THREE.BoxGeometry(0.36, 0.07, 0.012), 0xf3f4f6, cg, KX + 0.18, 1.82, KF - 0.006);       // 銘牌
-  // 正面：操作螢幕、按鈕（綠＝上升、黃＝下降、白＝重置）、紅色急停（黃色底座）
-  const panel = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.24, 0.02), new THREE.MeshStandardMaterial({ color: 0x0b1a26, emissive: 0x1d6fa5, emissiveIntensity: 0.6 }));
-  panel.position.set(KX - 0.16, 1.45, KF - 0.012); cg.add(panel);
-  const btnGeo = new THREE.CylinderGeometry(0.028, 0.028, 0.03, 16).rotateX(Math.PI / 2);
-  [[0x22c55e, 0.14, 1.52], [0xf59e0b, 0.24, 1.52], [0xe5e7eb, 0.14, 1.4], [0x3b82f6, 0.24, 1.4]].forEach(([c, dx, y]) => {
-    const m = new THREE.Mesh(btnGeo, new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.35 })); m.position.set(KX + dx, y, KF - 0.016); cg.add(m);
+  // 照現場照片：淺灰色落地櫃、左窄右寬兩扇門；右門上方一台大觸控螢幕（黑框），下面一排綠燈、紅色按鈕、橘色電源燈，
+  //   再下面兩顆藍色按鈕和 EMO（紅色蘑菇頭、黃色護罩、上面紅色牌子）；左門上方一個紅色七段顯示的數字表頭，門中間有警告貼紙；兩扇門在縫的兩邊各一個鍍鉻把手
+  const KX = 0, KZ = 0, KW = 1.0, KH = 2.0, KD = 0.5, KF = KZ - KD / 2;   // KF＝正面的 z
+  const ux = u => KX - u;                                                   // 從正面看往右 u 公尺（群組轉了 180°，所以 x 要反過來）
+  const FZ = KF - 0.008, SEAM = -0.15, Y0 = 0.1;                            // FZ＝門板表面；SEAM＝兩扇門的縫（左門窄、右門寬）
+  b.add(new THREE.BoxGeometry(KW, Y0, KD - 0.04), 0x2b2f36, cg, KX, Y0 / 2, KZ);                     // 底座
+  b.add(new THREE.BoxGeometry(KW, KH, KD), 0xc4c8cb, cg, KX, Y0 + KH / 2, KZ);                      // 箱體
+  b.add(new THREE.BoxGeometry(KW + 0.02, 0.03, KD + 0.02), 0xb3b8bc, cg, KX, Y0 + KH + 0.015, KZ);  // 頂蓋
+  const doorH = KH - 0.05;
+  [[-0.49, SEAM - 0.003], [SEAM + 0.003, 0.49]].forEach(([u0, u1]) =>                                // 兩扇門板（比箱體凸出一點）
+    b.add(new THREE.BoxGeometry(u1 - u0, doorH, 0.008), 0xd3d6d8, cg, ux((u0 + u1) / 2), Y0 + KH / 2, KF - 0.004));
+  b.add(new THREE.BoxGeometry(0.006, doorH, 0.006), 0x7d858b, cg, ux(SEAM), Y0 + KH / 2, KF - 0.003);   // 門縫
+  [SEAM - 0.06, SEAM + 0.065].forEach(u => {                                                        // 鍍鉻把手（門縫兩邊）
+    b.add(new THREE.BoxGeometry(0.034, 0.17, 0.012), 0xd5d9dc, cg, ux(u), 0.78, FZ - 0.006);
+    b.add(new THREE.BoxGeometry(0.018, 0.13, 0.006), 0x6b7177, cg, ux(u), 0.78, FZ - 0.013);
   });
-  b.add(new THREE.CylinderGeometry(0.06, 0.06, 0.012, 24).rotateX(Math.PI / 2), 0xfacc15, cg, KX + 0.19, 1.2, KF - 0.006);   // 急停底座
-  const estop = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 0.05, 24).rotateX(Math.PI / 2), mat(0xdc2626, { roughness: 0.35 }));
-  estop.position.set(KX + 0.19, 1.2, KF - 0.035); cg.add(estop);
-  [-0.06, 0.06].forEach((dx, i) => {                                                               // 電源燈、運轉燈
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.02, 14).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: i ? 0x22c55e : 0xffffff, emissive: i ? 0x22c55e : 0xffffff, emissiveIntensity: 0.8 }));
-    m.position.set(KX - 0.16 + dx, 1.65, KF - 0.01); cg.add(m);
-  });
+  // 小牌子、貼紙、表頭的字：畫在小畫布上
+  const plate = (draw, u, y, w, h, z = FZ - 0.001, px = 256) => {
+    const c = document.createElement('canvas'); c.width = px; c.height = Math.round(px * h / w); const x = c.getContext('2d'); draw(x, c.width, c.height);
+    const t = new THREE.CanvasTexture(c); t.anisotropy = 4;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t, toneMapped: false })); m.rotation.y = Math.PI; m.position.set(ux(u), y, z); cg.add(m);
+    return { c, x, t, m };
+  };
+  const word = (txt, bg, fg, size = 0.62) => (x, w, h) => { x.fillStyle = bg; x.fillRect(0, 0, w, h); x.fillStyle = fg; x.textAlign = 'center'; x.textBaseline = 'middle';
+    const ls = txt.split('\n'); x.font = `bold ${Math.round(h * size / ls.length)}px "Microsoft JhengHei",sans-serif`; ls.forEach((s, i) => x.fillText(s, w / 2, h * (i + 0.5) / ls.length)); };
+  // 觸控螢幕：黑框（mtl.js 把畫面貼在前面）
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.38, 0.02), new THREE.MeshStandardMaterial({ color: 0x1a1d21, roughness: 0.4 }));
+  panel.position.set(ux(0.17), 1.58, FZ - 0.01); cg.add(panel);
+  // 螢幕下面的燈和按鈕（燈：綠＝運轉、紅＝異常、橘＝電源；字是照片上看不清楚，照一般控制盤的用法標的）
+  const lens = (r, d) => new THREE.CylinderGeometry(r, r, d, 24).rotateX(Math.PI / 2);
+  const lamp = (u, y, color, on) => {
+    b.add(lens(0.032, 0.012), 0x9aa1a7, cg, ux(u), y, FZ - 0.006);                                    // 外圈
+    const m = new THREE.Mesh(lens(0.024, 0.02), new THREE.MeshStandardMaterial({ color: new THREE.Color(color).multiplyScalar(0.3), emissive: color, emissiveIntensity: on ? 1.4 : 0.08, roughness: 0.3 }));   // 底色暗、亮不亮看 emissive
+    m.position.set(ux(u), y, FZ - 0.016); cg.add(m); return m.material;
+  };
+  const ROW1 = 1.2, ROW2 = 0.99, C1 = 0.0, C2 = 0.15, C3 = 0.3;
+  plate(word('運轉指示', '#eef0f1', '#222'), C1, ROW1 + 0.055, 0.07, 0.022);
+  plate(word('異常停止', '#eef0f1', '#222'), C2, ROW1 + 0.055, 0.07, 0.022);
+  plate(word('電源', '#eef0f1', '#222'), C3, ROW1 + 0.055, 0.07, 0.022);
+  const runLamp = lamp(C1, ROW1, 0x22e04a, true);
+  b.add(new THREE.BoxGeometry(0.06, 0.06, 0.01), 0xb9bec2, cg, ux(C2), ROW1, FZ - 0.005);           // 紅色按鈕（方形底座）
+  const alarmLamp = lamp(C2, ROW1, 0x8e1010, false);
+  lamp(C3, ROW1, 0xff6a00, true).emissiveIntensity = 0.75;                                                                 // 電源燈：一直亮
+  plate(word('異常復歸', '#eef0f1', '#222'), C1, ROW2 + 0.05, 0.07, 0.022);
+  plate(word('警報停止', '#eef0f1', '#222'), C2, ROW2 + 0.05, 0.07, 0.022);
+  [C1, C2].forEach(u => { b.add(lens(0.028, 0.012), 0x9aa1a7, cg, ux(u), ROW2, FZ - 0.006); b.add(lens(0.019, 0.022), 0x1f5fd6, cg, ux(u), ROW2, FZ - 0.017); });   // 藍色按鈕
+  // EMO：紅色牌子、黃色護罩、紅色蘑菇頭
+  plate(word('EMO\n緊急停止', '#d42a2a', '#fff', 0.78), C3, ROW1 - 0.1, 0.12, 0.045);
+  b.add(new THREE.BoxGeometry(0.1, 0.17, 0.012), 0xf2c21b, cg, ux(C3), ROW2 - 0.03, FZ - 0.006);    // 護罩底板
+  [-1, 1].forEach(k => b.add(new THREE.BoxGeometry(0.014, 0.17, 0.06), 0xf2c21b, cg, ux(C3 + k * 0.043), ROW2 - 0.03, FZ - 0.036));   // 護罩兩側
+  // 蘑菇頭（可以按：人員視角點它＝按下並卡住，再點一次＝旋轉復歸；mtl.js 的 mtlEmo）
+  const emoG = new THREE.Group(); cg.add(emoG);
+  const emoBtn = new THREE.Mesh(lens(0.045, 0.045), mat(0xd42a2a, { roughness: 0.35 })); emoBtn.position.set(ux(C3), ROW2 - 0.03, FZ - 0.035); emoG.add(emoBtn);
+  const emoTxt = plate(word('EMO', '#d42a2a', '#fff', 0.85), C3, ROW2 - 0.03, 0.07, 0.03, FZ - 0.0585, 128); emoG.add(emoTxt.m);
+  // 左門：數字表頭（紅色七段顯示＋四顆藍色小按鍵），上面一張小標籤
+  b.add(new THREE.BoxGeometry(0.15, 0.08, 0.03), 0x15171a, cg, ux(-0.37), 1.48, FZ - 0.015);
+  plate(word('位置顯示器', '#eef0f1', '#222'), -0.37, 1.545, 0.08, 0.02);
+  const meter = plate((x, w, h) => { x.fillStyle = '#120404'; x.fillRect(0, 0, w, h); }, -0.37, 1.492, 0.12, 0.035, FZ - 0.031);
+  [-0.045, -0.015, 0.015, 0.045].forEach(du => b.add(new THREE.BoxGeometry(0.018, 0.012, 0.004), 0x2a62c9, cg, ux(-0.37 + du), 1.458, FZ - 0.032));
+  // 警告貼紙（左門中間）
+  plate((x, w, h) => {
+    x.fillStyle = '#f4f4f2'; x.fillRect(0, 0, w, h); x.fillStyle = '#d42a2a'; x.fillRect(4, 4, w * 0.36, h * 0.16); x.fillRect(w * 0.62, 4, w * 0.36 - 4, h * 0.16);
+    x.fillStyle = '#f2c21b'; x.strokeStyle = '#111'; x.lineWidth = 3; const cx = w / 2, cy = h * 0.58, r = h * 0.3;
+    x.beginPath(); x.moveTo(cx, cy - r); x.lineTo(cx + r, cy + r * 0.75); x.lineTo(cx - r, cy + r * 0.75); x.closePath(); x.fill(); x.stroke();
+    x.fillStyle = '#111'; x.font = `bold ${Math.round(r)}px sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('⚡', cx, cy + r * 0.2);
+    x.fillStyle = '#777'; for (let i = 0; i < 4; i++) { x.fillRect(10, h * 0.32 + i * h * 0.14, w * 0.3, 4); x.fillRect(w * 0.66, h * 0.32 + i * h * 0.14, w * 0.3, 4); }
+  }, -0.31, 0.95, 0.13, 0.065);
+  const cab = { runLamp, alarmLamp, meter, meterText: '', emoG, emoHit: [emoBtn, emoTxt.m] };
   const kLabel = makeLabel(`${LI.name} 控制箱`, { scale: 0.55, w: 280, bg: 'rgba(51,65,85,.9)' }); kLabel.position.set(KX, 0.1 + KH + 0.35, KZ); cg.add(kLabel); labels.push(kLabel);
   scene.add(b.build(vcMat({ metalness: 0.35, roughness: 0.55 })));
 
@@ -3925,7 +3977,7 @@ function buildLifter(LI) {
   label.position.set(f.x, TOP + 1.4, f.z); scene.add(label); labels.push(label);
   const status = makeLabel('空閒', { scale: 1.2, w: 320, bg: 'rgba(15,23,42,.85)', fg: '#67e8f9' });
   status.position.set(f.x, TOP + 0.85, f.z); scene.add(status); labels.push(status);
-  return { g, carrier, chains, beaconMat, status, TOP, x: f.x, z: f.z, lastText: '' };
+  return { g, carrier, chains, beaconMat, status, TOP, x: f.x, z: f.z, lastText: '', panel, cab };   // panel：MTL 觸控螢幕裝在這裡（mtl.js）
 }
 LIFTERS.forEach(L => L.vis = buildLifter(L));
 
@@ -3938,7 +3990,7 @@ function updateMaintVisuals(t) {
       const len = Math.max(0.01, top - bot); c.position.set(c.userData.x, (top + bot) / 2, c.userData.z); c.scale.y = len;
       c.material.map.repeat.set(1, len * 12); c.material.map.offset.y = -bot * 12;   // 齒的間距固定，皮帶動的時候齒跟著動
     }
-    const v = L.busy, moving = v && (v.state === 'maintLower' || v.state === 'maintRaise');
+    const v = L.busy, moving = L.mtl.mv && !mtlFrozen(L.mtl);   // 空台面手動升降也會閃
     LF.beaconMat.emissiveIntensity = moving ? (Math.sin(t * 10) > 0 ? 2 : 0.1) : (v && v.state === 'repair' ? 0.4 : 0);
     const txt = lifterText(L);
     if (txt !== LF.lastText) { LF.lastText = txt; LF.status.userData.draw(txt); }
@@ -3947,8 +3999,10 @@ function updateMaintVisuals(t) {
 // 一台捲揚機現在在做什麼
 function lifterText(L) {
   const v = L.busy;
-  if (!v) return '空閒';
-  const s = { toMaint: '前往中', maintLower: '下降中', repair: `維修中 ${fmtDur(v.timer)}`, maintRaise: '上升中' }[v.state] || '';
+  if (!v) return L.mtl && !mtlOnline(L.mtl) ? `空閒（MTL ${L.mtl.mode === 'manual' ? '手動模式' : '本地控制／停止'}）` : '空閒';
+  const ground = L.rail >= 0.999;
+  const s = { toMaint: '前往中', maintLower: '下降中', maintRaise: '上升中',
+    repair: !ground ? '在台面上' : v.maintReq === 'call' ? '在地面（人員叫車）' : `維修中 ${fmtDur(v.timer)}` }[v.state] || '';
   return `${v.id} ${s}`;
 }
 function maintStatusText() {
@@ -3957,7 +4011,7 @@ function maintStatusText() {
 // 離天車沿軌道最近的空捲揚機（都在忙就回傳 null）
 function nearestFreeLifter(v) {
   let best = null, bd = Infinity;
-  for (const L of LIFTERS) if (!L.busy) { const d = planRoute(v, L.seg, L.d).dist; if (d < bd) { bd = d; best = L; } }
+  for (const L of LIFTERS) if (!L.busy && mtlReady(L)) { const d = planRoute(v, L.seg, L.d).dist; if (d < bd) { bd = d; best = L; } }
   return best;
 }
 const distToLifter = v => Math.min(...LIFTERS.map(L => planRoute(v, L.seg, L.d).dist));
@@ -4021,32 +4075,10 @@ function stepMaintQueue() {
     log(`🔧 ${v.id} 前往${L.name}（${L.bay.name}）`);
   }
 }
-// 捲揚機上的天車：下降 → 地面維修 → 上升
+// 捲揚機台面上的天車：升降、維修倒數、送回軌道都由 MTL 控制（mtl.js 的 mtlTick），車只要跟著台面高度
 function stepMaintVehicle(v, dt) {
   v.v = 0;
-  switch (v.state) {
-    case 'maintLower':
-      v.lift = Math.min(1, (v.lift || 0) + dt / LIFT_TIME); v.lifter.rail = v.lift;
-      if (v.lift >= 1) {
-        v.state = 'repair';
-        v.timer = (v.maintReq === 'pm' ? PM_TIME : REPAIR_TIME) * (0.75 + rndA() * 0.5);
-        log(`🔧 ${v.id} 已降到地面，開始${v.maintReq === 'pm' ? '定期保養' : '維修'}`);
-      }
-      break;
-    case 'repair':
-      v.timer -= dt;
-      if (v.timer <= 0) { v.timer = 0; v.state = 'maintRaise'; log(`🔧 ${v.id} ${v.maintReq === 'pm' ? '保養' : '維修'}完成，捲揚機上升`); }
-      break;
-    case 'maintRaise':
-      v.lift = Math.max(0, v.lift - dt / LIFT_TIME); v.lifter.rail = v.lift;
-      if (v.lift <= 0) {
-        v.lift = 0; v.lifter.rail = 0; v.lifter.busy = null; v.lifter = null; maintDone++;
-        v.state = 'idle'; v.maintReq = null; v.route = []; v.target = null; v.pushed = false;
-        if (v.offline) log(`✔ ${v.id} 回到軌道，保養完成；仍是下線狀態，確認沒問題後請切上線`);
-        else log(`✔ ${v.id} 回到軌道，重新上線`);
-      }
-      break;
-  }
+  if (v.lifter) v.lift = v.lifter.rail;
 }
 
 // ---------- 說明卡 ----------
@@ -4062,17 +4094,19 @@ function renderMaintCard() {
     <h4>要注意的地方</h4><ul class="impact"><li>全廠有 ${LIFTERS.length} 個維修區，每一台捲揚機一次只能修一台：軌道降下去時那段是斷的。排隊的車會被叫去離自己最近、空著的那一台</li>
     <li>排隊中的車照常在線上巡航，但不會派新任務，所以線上能用的車會變少</li>
     <li>升降中和車在地面時，黃黑警示範圍內禁止進入；實際作業要先上鎖掛牌（LOTO）</li></ul>
+    <h4>MTL 觸控螢幕</h4><p>控制箱正面的螢幕可以操作：用「人員視角」走到控制箱前點螢幕（俯瞰時點螢幕會自動走過去）。自動模式＋運轉啟動時可以用「人員叫車操作」輸入車號 Car out／Car in；切手動模式可以自己操作 ALN、HID、STP(B) 和上下定位，這時系統不會派車到這台。</p>
     <p class="mut">實務上故障車常常要先切手動模式，由人員慢慢開到維修區。以上為通用做法，實際以各廠 SOP 為準。</p>
-    <div class="btns">${LIFTERS.map(L => `<button data-mv="${L.no - 1}">看${L.name}</button>`).join('')}${busy.map(L => `<button data-mf="${L.no - 1}">跟隨 ${L.busy.id}</button>`).join('')}<button id="mcPm" class="ok">送一台去保養</button></div>`;
+    <div class="btns">${LIFTERS.map(L => `<button data-mv="${L.no - 1}">看${L.name}</button><button data-mw="${L.no - 1}">🚶 ${L.name}控制箱</button>`).join('')}${busy.map(L => `<button data-mf="${L.no - 1}">跟隨 ${L.busy.id}</button>`).join('')}<button id="mcPm" class="ok">送一台去保養</button></div>`;
   c.style.display = 'block';
   document.getElementById('acClose').onclick = closeMaintCard;
   c.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => focusMaint(LIFTERS[+b.dataset.mv]));
+  c.querySelectorAll('[data-mw]').forEach(b => b.onclick = () => { closeMaintCard(); mtlApproach(LIFTERS[+b.dataset.mw]); });   // 人員視角站到控制箱螢幕前（mtl.js）
   c.querySelectorAll('[data-mf]').forEach(b => b.onclick = () => { const v = LIFTERS[+b.dataset.mf].busy; if (v) setFollow(v); });
   document.getElementById('mcPm').onclick = () => { sendPm(); renderMaintCard(); };
 }
 function openMaintCard() { if (openAlarm) closeAlarmCard(); maintCardOpen = true; renderMaintCard(); }
 function closeMaintCard() { maintCardOpen = false; document.getElementById('alarmCard').style.display = 'none'; }
-function focusMaint(L = LIFTERS[0]) { const LF = L.vis; setFollow(null); controls.target.set(LF.x, 2.5, LF.z); camera.position.set(LF.x + 9, 9, LF.z + 11); }
+function focusMaint(L = LIFTERS[0]) { const LF = L.vis; setFollow(null); if (walkOn) exitWalk(); orbitFly(new THREE.Vector3(LF.x + 9, 9, LF.z + 11), new THREE.Vector3(LF.x, 2.5, LF.z)); }
 
 ;
 
@@ -4639,6 +4673,12 @@ function holdBlock(v, ax, dir) {                                         // 回�
   if (ax === 'walk') {
     if (!ON_HOME(v)) return '捲揚／側移不在原點，禁止走行（會撞到東西）';
     if (v.guard > 0.01 && v.carry) return '有貨時防墜要先「伸出」才能走行';
+    if (v.lifter && MAINT_STATES.includes(v.state)) {                    // 停在維修區 MTL 台面上：台面要接回軌道才能開走（mtl.js）
+      const L = v.lifter, M = L.mtl;
+      if (L.rail > 0.0005 || M.mv) return 'MTL 台面不在上定位，不能走行';
+      if (M.hid !== 'out') return 'MTL 的 HID 取電器縮回，天車沒有電不能走行';
+      if (M.aln !== 'clamp' || M.stp !== 'in') return 'MTL 的 ALN 沒夾緊／STP(B) 擋著，不能走行';
+    }
   }
   if (ax === 'hoist') {
     if (Math.abs(v.shift) > 0.002 && Math.abs(v.shift) < STB_OFFSET - 0.01) return '側移在半途，捲揚不能動';
@@ -4992,7 +5032,7 @@ function hmiAuto(v, a) {
     }
   }
   if (v.target) { const target = v.target; const plan = planRoute(v, target.seg, target.d); if (plan.route === null) return hmiMsg('無法重新規劃自動路線'); v.route = plan.route; } else v.route = [];
-  v.manual = false; v.manTouched = false; v.man = {};
+  v.manual = false; v.manTouched = false; v.man = {}; v.standby = simTime + ONLINE_STANDBY;   // 剛上線：先白燈待機，再接任務
   log(`🛠 ${v.id} 切自動，恢復運行${transferring ? '（重新執行取放貨）' : ''}`);
   hmiMsg('已切自動，天車恢復運行 ✔');
 }
@@ -5008,7 +5048,7 @@ function hmiData(v) {
   const p = v.group.position, a = vAlarm(v), j = v.job;
   return {
     a, code: a && !a.codeCleared ? a.info.code : '0',
-    status: v.estop ? '緊急停止' : a && a.autoRec ? '自動復歸中' : a && !a.codeCleared ? '異常停止' : a ? '手動復歸中' : v.homing ? '歸原點中' : v.manual ? '手動模式' : v.state === 'idle' ? (v.parked ? '自動待機' : '自動巡航') : TRANSFERRING.includes(v.state) ? '自動取放中' : '自動運行',
+    status: v.estop ? '緊急停止' : a && a.autoRec ? '自動復歸中' : a && !a.codeCleared ? '異常停止' : a ? '手動復歸中' : v.homing ? '歸原點中' : v.manual ? '手動模式' : v.standby > simTime ? '自動待機（剛上線）' : v.state === 'idle' ? (v.parked ? '自動待機' : '自動巡航') : TRANSFERRING.includes(v.state) ? '自動取放中' : '自動運行',
     cmd: j ? `T${String(j.id).padStart(6, '0')}` : '—', step: stateText(v), mode: v.manual ? 'Manual 模式' : 'Auto 模式',
     from: j ? j.from.name : '—', to: j ? j.to.name : '—', moveTo: v.target ? `${10000 + v.target.seg.to.id}` : '—', lot: j ? j.foup.id : '—',
     run: v.v > 0.02 ? 'moving' : 'stop', addr: 10000 + v.seg.to.id, sect: 1000 + v.seg.id, dist: Math.round(v.d * 1000),
@@ -5422,7 +5462,7 @@ function updateNtbUI() {
   const select = document.getElementById('ntbSelect');
   select.innerHTML = ntbs.map((s,i) => `<option value="${i}">${s.name}</option>`).join('');
   select.onchange = () => { updateNtbUI(); ntbMessage(''); }; updateNtbUI();
-  document.getElementById('ntbView').onclick = () => { const s = ntbSelected(); setFollow(null); controls.target.set(s.x,2,s.z); camera.position.set(s.x+9,11,s.z+12); };
+  document.getElementById('ntbView').onclick = () => { const s = ntbSelected(); setFollow(null); if (walkOn) exitWalk(); orbitFly(new THREE.Vector3(s.x+9,11,s.z+12), new THREE.Vector3(s.x,2,s.z)); };   // 慢慢飛過去（walk.js）
   document.getElementById('ntbOpen').onclick = () => { const p = ntbInPort(); if (p.ntbDirection !== 'in') return ntbMessage('只能在投貨座申請開門'); if (ntbBusy(p) || p.foup || !usable(p)) return ntbMessage('Port 已佔用或正在作業，不能開門投貨'); p.gateAccess = true; ntbMessage('允許投貨，窗門下降中；完全降下後再投入 FOUP'); };
   document.getElementById('ntbClose').onclick = () => { const p = ntbInPort(); p.gateAccess = false; if (p.foup && p.foup.state === 'ntbOut') return ntbMessage('這一格正在等待人員取貨，取走後會自動升門'); ntbMessage('結束投貨許可，窗門升起封閉'); };
   document.getElementById('ntbExport').onclick = () => ntbExportEmpty(ntbOutPort());
@@ -5805,7 +5845,9 @@ function walkBlocked(x, z, r = 0.3) {
 }
 function enterWalk() {
   if (walkOn) return;
-  setFollow(null);
+  setFollow(null); orbitAnim = null;
+  const cd = camera.getWorldDirection(new THREE.Vector3()), p0 = camera.position.clone();
+  const yaw0 = Math.atan2(-cd.x, -cd.z), pitch0 = Math.asin(Math.max(-1, Math.min(1, cd.y)));   // 現在俯瞰鏡頭的朝向：從這裡慢慢飛到地上
   if (!WALK.obstacles) WALK.obstacles = walkObstacles();
   WALK.saved = { cam: camera.position.clone(), target: controls.target.clone() };
   // 站在目前畫面中心點的地上，面向原本鏡頭看的方向；如果剛好在機台裡面，就往旁邊找空地
@@ -5814,20 +5856,24 @@ function enterWalk() {
   dir.normalize();
   let x = controls.target.x, z = controls.target.z;
   for (let r = 0; r < 15 && walkBlocked(x, z, 1.0); r += 0.5) for (let k = 0; k < 16; k++) { const a = k / 16 * Math.PI * 2, tx = controls.target.x + Math.cos(a) * r, tz = controls.target.z + Math.sin(a) * r; if (!walkBlocked(tx, tz, 1.0)) { x = tx; z = tz; break; } }   // 找一個四周至少 1 m 空的地方
-  WALK.yaw = Math.atan2(-dir.x, -dir.z); WALK.pitch = 0.18;               // 稍微抬頭，一進來就看得到軌道
-  camera.position.set(x, WALK.eye, z);
   walkOn = true; controls.enabled = false; camera.rotation.order = 'YXZ';
   walkCeiling().visible = true; WALK.bg = scene.background; scene.background = new THREE.Color(0x3a424c);   // 從地上看：有天花板，不是黑色的天空
+  walkFly(p0, yaw0, pitch0, new THREE.Vector3(x, WALK.eye, z), Math.atan2(-dir.x, -dir.z), 0.18);   // 稍微抬頭，一進來就看得到軌道
   document.getElementById('btnWalk').classList.add('on'); document.getElementById('btnWalk').textContent = '🦅 俯瞰視角';
-  document.getElementById('hint').textContent = '人員視角：W/A/S/D 或方向鍵走路 · Shift 快走 · 按住滑鼠拖曳轉頭 · 滾輪往前後 · Esc 回到俯瞰';
+  document.getElementById('hint').textContent = '人員視角：W/A/S/D 或方向鍵走路 · Shift 快走 · 按住滑鼠拖曳轉頭 · 滾輪往前後 · 點維修區控制箱的螢幕可以操作 MTL · Esc 回到俯瞰';
   walkAim();
 }
-function exitWalk() {
+function exitWalk(instant) {
   if (!walkOn) return;
-  walkOn = false; controls.enabled = true; WALK.keys.clear(); WALK.drag = null;
+  walkOn = false; controls.enabled = true; WALK.keys.clear(); WALK.drag = null; WALK.anim = null;
   camera.rotation.order = 'XYZ';
   walkCeiling().visible = false; scene.background = WALK.bg;
-  if (WALK.saved) { camera.position.copy(WALK.saved.cam); controls.target.copy(WALK.saved.target); }
+  if (WALK.saved && instant) { camera.position.copy(WALK.saved.cam); controls.target.copy(WALK.saved.target); orbitAnim = null; }   // 接著要跟隨天車／重設視角：直接回去
+  else if (WALK.saved) {                                                  // 慢慢飛回原本的俯瞰位置
+    const dir = camera.getWorldDirection(new THREE.Vector3());
+    controls.target.copy(camera.position).addScaledVector(dir, 8);
+    orbitFly(WALK.saved.cam, WALK.saved.target);
+  }
   controls.update();
   document.getElementById('btnWalk').classList.remove('on'); document.getElementById('btnWalk').textContent = '🚶 人員視角';
   document.getElementById('hint').textContent = '左鍵拖曳旋轉 · 右鍵平移 · 滾輪縮放 · 點擊天車跟隨';
@@ -5875,7 +5921,50 @@ function walkStep(dist, side) {                                            // �
   else if (!walkBlocked(p.x + mx, p.z)) p.x += mx;
   else if (!walkBlocked(p.x, p.z + mz)) p.z += mz;
 }
+// 俯瞰模式的鏡頭慢慢移到 cam（位置）、看向 target；滑鼠一按（自己轉視角）就停
+let orbitAnim = null;
+//   track＝要跟隨的天車：終點跟著車子一起移動（off＝鏡頭相對車子的位置）
+function orbitFly(cam, target, track, off) {
+  const c0 = camera.position.clone(), t0 = controls.target.clone();
+  orbitAnim = { t: 0, dur: Math.min(2.2, Math.max(0.8, 0.6 + c0.distanceTo(cam) / 50)), c0, t0, c1: cam.clone(), t1: target.clone(), track, off };
+}
+// 跟隨天車：從現在的方向飛到車子斜上方（水平 10 m、高 7 m，大約 35° 往下看），之後就一直跟著車
+function followFly(v) {
+  const p = v.group.getWorldPosition(new THREE.Vector3()); p.y -= 1.5;
+  let dx = camera.position.x - p.x, dz = camera.position.z - p.z, h = Math.hypot(dx, dz);
+  if (h < 0.5) { dx = 1; dz = 1; h = Math.SQRT2; }
+  const off = new THREE.Vector3(dx / h * 10, 7, dz / h * 10);
+  orbitFly(p.clone().add(off), p, v, off);
+}
+function orbitFlyTick(dt) {
+  const A = orbitAnim;
+  if (A.lastT && controls.target.distanceTo(A.lastT) > 1e-4) { orbitAnim = null; return; }   // 別的功能（看維修區、看異常位置…）改了鏡頭：讓它們優先
+  if (A.track) { A.track.group.getWorldPosition(A.t1); A.t1.y -= 1.5; A.c1.copy(A.t1).add(A.off); }   // 車子在動：終點跟著更新
+  A.t += Math.min(dt, 0.1);
+  const k = Math.min(1, A.t / A.dur), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+  camera.position.lerpVectors(A.c0, A.c1, e); controls.target.lerpVectors(A.t0, A.t1, e); A.lastT = controls.target.clone();
+  if (k >= 1) orbitAnim = null;
+}
+// 鏡頭慢慢移到指定位置和朝向（先慢、中間快、最後慢）；距離越遠時間越長（0.8～2.5 秒）
+//   從俯瞰飛下來時會穿過天花板，所以移動中先把天花板藏起來；按鍵盤或拖曳就停在當下的位置
+function walkFly(p0, yaw0, pitch0, p1, yaw1, pitch1) {
+  let dy = yaw1 - yaw0; dy = Math.atan2(Math.sin(dy), Math.cos(dy));                 // 轉最短的方向
+  WALK.anim = { t: 0, dur: Math.min(2.5, Math.max(0.8, 0.6 + p0.distanceTo(p1) / 40)), p0: p0.clone(), p1: p1.clone(), yaw0, yaw1: yaw0 + dy, pitch0, pitch1 };
+  camera.position.copy(p0); WALK.yaw = yaw0; WALK.pitch = pitch0; walkAim();
+  if (walkCeil) walkCeil.visible = false;
+}
+function walkFlyTick(dt) {
+  const A = WALK.anim; A.t += Math.min(dt, 0.1);
+  const k = Math.min(1, A.t / A.dur), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+  camera.position.lerpVectors(A.p0, A.p1, e);
+  WALK.yaw = A.yaw0 + (A.yaw1 - A.yaw0) * e; WALK.pitch = A.pitch0 + (A.pitch1 - A.pitch0) * e;
+  walkAim();
+  if (k >= 1 || camera.position.y < 10.3) walkCeiling().visible = true;                // 降到天花板下面就把天花板顯示回來
+  if (k >= 1) WALK.anim = null;
+}
+function walkStopFly() { if (!WALK.anim) return; WALK.anim = null; camera.position.y = WALK.eye; walkCeiling().visible = true; }
 function walkTick(dt) {
+  if (WALK.anim) { walkFlyTick(dt); return; }
   const k = WALK.keys, sp = (k.has('shift') ? 3.6 : 1.4) * Math.min(dt, 0.1);   // 走路 1.4 m/s、快走 3.6 m/s
   const f = (k.has('w') || k.has('arrowup') ? 1 : 0) - (k.has('s') || k.has('arrowdown') ? 1 : 0);
   const s = (k.has('d') || k.has('arrowright') ? 1 : 0) - (k.has('a') || k.has('arrowleft') ? 1 : 0);
@@ -5889,12 +5978,13 @@ function walkTick(dt) {
     if (!walkOn || typing(e)) return;
     const key = e.key.toLowerCase();
     if (key === 'escape') { exitWalk(); return; }
-    if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(key)) { WALK.keys.add(key); e.preventDefault(); }
+    if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(key)) { WALK.keys.add(key); e.preventDefault(); walkStopFly(); }
   });
   window.addEventListener('keyup', e => WALK.keys.delete(e.key.toLowerCase()));
   window.addEventListener('blur', () => WALK.keys.clear());               // 切到別的視窗時不要一直往前走
   const cv = renderer.domElement;
-  cv.addEventListener('pointerdown', e => { if (walkOn && e.button === 0) WALK.drag = [e.clientX, e.clientY]; });
+  cv.addEventListener('pointerdown', e => { orbitAnim = null; if (walkOn && e.button === 0) { walkStopFly(); WALK.drag = [e.clientX, e.clientY]; } });
+  cv.addEventListener('wheel', () => { orbitAnim = null; }, { passive: true });
   window.addEventListener('pointermove', e => {
     if (!walkOn || !WALK.drag) return;
     WALK.yaw -= (e.clientX - WALK.drag[0]) * 0.004; WALK.pitch = Math.max(-1.2, Math.min(1.35, WALK.pitch - (e.clientY - WALK.drag[1]) * 0.004));
@@ -5903,8 +5993,542 @@ function walkTick(dt) {
   window.addEventListener('pointerup', () => { WALK.drag = null; });
   cv.addEventListener('wheel', e => { if (!walkOn) return; e.preventDefault(); walkStep(e.deltaY < 0 ? 0.6 : -0.6, 0); }, { passive: false });
   document.getElementById('btnWalk').onclick = () => walkOn ? exitWalk() : enterWalk();
-  const sf = setFollow; setFollow = function (v) { if (v && walkOn) exitWalk(); return sf(v); };   // 點到天車：回俯瞰並跟隨那台車
-  const rv = document.getElementById('btnView'), rvOld = rv.onclick; rv.onclick = e => { if (walkOn) exitWalk(); rvOld(e); };
+  const sf = setFollow; setFollow = function (v) {                       // 點到天車：回俯瞰、慢慢飛到車子旁邊並跟隨
+    const prev = followed;
+    if (v && walkOn) exitWalk();
+    if (v) orbitAnim = null;
+    const r = sf(v);
+    if (v && v !== prev) followFly(v);
+    return r;
+  };
+  const rv = document.getElementById('btnView'), rvOld = rv.onclick; rv.onclick = e => { if (walkOn) exitWalk(); rvOld(e); };   // 重設視角：從人員視角也是慢慢飛回全廠
+}
+
+;
+
+// ===== mtl.js =====
+// mtl.js — 車輛維修區 MTL（Maintenance Lifter）觸控螢幕：裝在捲揚機控制箱正面
+//   照現場三菱觸控面板（Mirle 軟體）的畫面：主畫面、人員叫車操作、手動運轉操作、操作畫面選單、MASTER／模式設定、Car ID 數字鍵盤
+//   螢幕是一張畫布貼圖；人員視角走到控制箱前，用滑鼠直接點螢幕上的按鈕（離太遠點一下，會先走到螢幕前面）
+//   按鈕真的會控制捲揚機：
+//     自動模式＋運轉啟動（上位控制）：系統排進維修區的車照常自動進出；人員叫車 Car out／Car in 也在這個模式
+//     手動模式（本地控制）：人員自己操作 ALN／HID／STP(B)、有車／無車上下定位，系統不會把車派到這台
+//   機構：ALN 歸正（夾緊＝活動軌道鎖在固定軌道上）、HID 取電器（伸出＝供電）、STP(B) 擋車（跟 ALN 連動：夾緊縮回、放鬆伸出）
+//   在席檢知 E／Car.E：綠燈＝沒東西，不亮＝有東西
+
+const MTL_W = 1024, MTL_H = 720, MTL_NEAR = 1.4, MTL_SW = 0.42;   // 畫布大小；離螢幕多近才算「按得到」（公尺）；螢幕寬（公尺，照片上的大螢幕）
+const MTL_FONT = '"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif';
+
+function mtlInit(L) {
+  L.mtl = { mode: 'auto', run: true, ctrlF: null, aln: 'clamp', hid: 'out', stp: 'in', mv: 0, mvTo: 0, stopped: false, load: 12,
+    seq: [], busy: false, cid: '20', emo: false, alarm: false, inDone: false, msg: '', passSide: null, passT: 0, autoRepair: false,
+    hs: { oReq: 0, oRep: 0, oSafe: 0, oRc: '----', oCid: '00', iReq: 0, iRep: 0, iSafe: 0, iRc: '----', iCid: '00' },
+    ui: { pg: 'main', pop: null, kb: '', press: null }, dirty: true, drawT: 0 };
+}
+const mtlCtrl = M => M.ctrlF || (M.mode === 'auto' && M.run ? '上位控制' : '本地控制');
+const mtlOnline = M => M.mode === 'auto' && M.run && !M.alarm && mtlCtrl(M) === '上位控制';
+// 動作暫停：自動模式按了運轉停止、EMO 按下、或 EMO 復歸後還沒按異常清除
+const mtlFrozen = M => (M.mode === 'auto' && !M.run) || M.emo || M.alarm;
+const mtlAtUp = L => L.rail <= 0.0005, mtlAtDn = L => L.rail >= 0.9995;
+const mtlCar = L => L.busy && MAINT_STATES.includes(L.busy.state) ? L.busy : null;   // 台面上的車（還在路上的不算）
+// 系統可以把排隊的車派到這台：上位控制、沒有動作中、台面在上面而且軌道接好
+const mtlReady = L => { const M = L.mtl; return mtlOnline(M) && !M.seq.length && !M.mv && mtlAtUp(L) && M.aln === 'clamp' && M.hid === 'out' && M.stp === 'in'; };
+const mtlPosMm = L => -8 - (H - liftY(L.rail)) * 1000;
+function mtlSetAln(M, a) { M.aln = a; M.stp = a === 'clamp' ? 'in' : 'out'; }
+function mtlMove(L, to) { const M = L.mtl; M.mvTo = to; M.mv = Math.sign(to - L.rail); M.stopped = false; }
+function mtlByCid(cid) { return vehicles.find(v => +v.id.slice(1) === +cid) || null; }
+// OHTC 不能把這台車派過來的原因（沒問題回傳空字串）
+function mtlCantCall(v, L) {
+  if (!v) return '沒有這台車';
+  if (L.busy) return 'MTL 台面已經有車或已預約';
+  if (v.fault || v.estop) return `${v.id} 異常中`;
+  if (v.manual) return `${v.id} 是手動模式`;
+  if (!commOk(v)) return `${v.id} 通訊中斷`;
+  if (v.state === 'toMaint' || MAINT_STATES.includes(v.state)) return `${v.id} 已經在維修流程`;
+  if (v.carry || v.state === 'toDrop' || TRANSFERRING.includes(v.state)) return `${v.id} 車上有貨／任務中`;
+  return '';
+}
+// 把車派到這台 MTL（人員叫車）：還沒取到貨的任務取消，排隊等維修的話從排隊拿出來
+function mtlDispatch(v, L) {
+  if (v.state === 'toPick') cancelPick(v);
+  const qi = maintQueue.indexOf(v); if (qi >= 0) maintQueue.splice(qi, 1);
+  if (!setTarget(v, L)) return false;
+  v.maintReq = 'call'; v.state = 'toMaint'; v.lifter = L; L.busy = v; v.parked = false;
+  return true;
+}
+// 車開到台面上停好（simulation.js 到達捲揚機時呼叫）
+function mtlArrive(v) {
+  const L = v.lifter, M = L.mtl;
+  v.state = 'repair'; v.v = 0; v.lift = L.rail; v.mtlLowered = false;
+  M.passSide = 'B'; M.passT = simTime + 0.8; M.dirty = true;
+  log(`🔧 ${v.id} 開到${L.name}台面上`);
+}
+// 車離開台面、回到軌道
+function mtlRelease(L) {
+  const v = L.busy, M = L.mtl; if (!v) return;
+  v.lift = 0; v.lifter = null; L.busy = null; L.rail = 0; maintDone++;
+  const why = v.maintReq; v.maintReq = null; v.mtlLowered = false;
+  v.state = 'idle'; v.route = []; v.target = null; v.pushed = false; v.standby = simTime + ONLINE_STANDBY;
+  M.passSide = 'F'; M.passT = simTime + 0.8; M.autoRepair = false; M.dirty = true;
+  if (v.offline) log(`✔ ${v.id} 離開${L.name}回到軌道；仍是下線狀態，確認沒問題後請切上線`);
+  else log(`✔ ${v.id} 離開${L.name}，回到軌道重新上線${why === 'call' ? '（人員叫車）' : ''}`);
+}
+// 台面上有車：放鬆 ALN → HID 縮回 → 有車下定位
+function mtlLowerSteps(L, v) {
+  const M = L.mtl;
+  return [{ msg: `${v.id} 停到台面上（Car.E 熄滅＝有車）`, w: 0.8 },
+    { do: () => mtlSetAln(M, 'loose'), msg: '自動：ALN 放鬆 → STP(B) 伸出', w: 0.9 },
+    { do: () => { M.hid = 'in'; }, msg: '自動：HID 縮回', w: 0.8 },
+    { msg: '自動：有車下定位', move: 1 },
+    { do: () => {
+      v.mtlLowered = true; M.hs.oReq = M.hs.oRep = M.hs.oSafe = 0; M.hs.oRc = '----'; M.hs.oCid = '00'; M.busy = false;
+      if (v.maintReq === 'call') { M.msg = '到達下定位，可以維修'; log(`🔧 ${v.id} 降到地面（人員叫車），按「MTL Car In模式」送回軌道`); }
+      else { v.timer = (v.maintReq === 'pm' ? PM_TIME : REPAIR_TIME) * (0.75 + rndA() * 0.5); M.autoRepair = true; M.msg = '到達下定位，維修中'; log(`🔧 ${v.id} 已降到地面，開始${v.maintReq === 'pm' ? '定期保養' : '維修'}`); }
+    } }];
+}
+// 送回軌道：有車上定位 → ALN 夾緊 → HID 伸出 → 跟 OHTC 交握 → 車開走
+function mtlCarInSteps(L, auto) {
+  const M = L.mtl, v = L.busy;
+  return [{ msg: L.rail > 0 ? '自動：有車上定位' : '', move: 0 },
+    { do: () => mtlSetAln(M, 'clamp'), msg: '自動：ALN 夾緊 → STP(B) 縮回', w: 0.9 },
+    { do: () => { M.hid = 'out'; }, msg: '自動：HID 伸出', w: 0.8 },
+    { do: () => { M.hs.iReq = 1; M.hs.iCid = v.id.slice(1); }, msg: 'MTL Car In Data Check Request', w: 0.9 },
+    { do: () => { M.hs.iRep = 1; M.hs.iRc = '0'; }, msg: 'OHTC 回覆 Car In Reply', w: 0.9 },
+    { do: () => { M.hs.iSafe = 1; }, msg: 'Car In Safe Check OK，天車上線開回軌道', w: 0.6 },
+    { do: () => mtlRelease(L), w: auto ? 1.5 : 0 },
+    { do: () => {
+      M.busy = false;
+      if (auto) { M.hs.iReq = M.hs.iRep = M.hs.iSafe = 0; M.hs.iRc = '----'; M.hs.iCid = '00'; M.msg = '入車完成'; }
+      else { M.inDone = true; M.msg = '車已離開台面，請按「入車完成確認」'; }
+    } }];
+}
+
+// ---------- 每一步模擬 ----------
+function mtlTick(dt) {
+  for (const L of LIFTERS) {
+    const M = L.mtl;
+    if (L.busy && !vehicles.includes(L.busy)) { L.busy = null; M.seq = []; M.busy = false; M.autoRepair = false; }   // 車被移除了
+    const frozen = mtlFrozen(M);                                    // 運轉停止／EMO：動作暫停
+    let car = mtlCar(L);
+    // 人員用天車自己的操作介面（寸動、詳細走行）把車開離台面：車已經不在台面上，MTL 放開這台車
+    if (car && (car.seg !== L.seg || Math.abs(car.d - L.d) > VLEN / 2)) {
+      log(`🔧 ${car.id} 由人員手動開離${L.name}台面`);
+      M.seq = []; M.busy = false; mtlRelease(L); M.msg = `${car.id} 已手動開離台面（Car.E 亮綠燈＝沒車）`; car = null;
+    }
+    if (M.mv && !frozen) {
+      L.rail = Math.min(1, Math.max(0, L.rail + M.mv * dt / LIFT_TIME));
+      if ((M.mv > 0 && L.rail >= M.mvTo) || (M.mv < 0 && L.rail <= M.mvTo)) { L.rail = M.mvTo; M.mv = 0; if (!M.seq.length) M.msg = '到位'; }
+    }
+    M.load = M.mv && !frozen ? (car ? 48 : 22) + rndA() * 6 : car ? 35 : 12;
+    if (car) { car.lift = L.rail; car.state = M.mv > 0 && !frozen ? 'maintLower' : M.mv < 0 && !frozen ? 'maintRaise' : 'repair'; }
+    if (!frozen) mtlRun(L, dt);
+    // 系統送來維修的車（故障／定期保養）：上位控制時自動降下去、倒數維修時間、修好自動送回
+    car = mtlCar(L);                                                    // 上面的步驟可能剛把車送走
+    if (car && car.maintReq !== 'call' && mtlOnline(M) && !M.seq.length && !M.mv) {
+      if (!car.mtlLowered) { M.busy = 'auto'; M.seq = mtlLowerSteps(L, car); }
+      else if (M.autoRepair) {
+        car.timer -= dt;
+        if (car.timer <= 0) { car.timer = 0; M.autoRepair = false; log(`🔧 ${car.id} ${car.maintReq === 'pm' ? '保養' : '維修'}完成，捲揚機上升`); M.busy = 'auto'; M.seq = mtlCarInSteps(L, true); }
+      }
+    }
+  }
+}
+// 依序執行動作步驟：{ do, msg, w（做完等幾秒）, move（台面移到 0 上／1 下，等到位）, until（等條件成立）}
+function mtlRun(L, dt) {
+  const M = L.mtl;
+  for (let n = 0; n < 20 && M.seq.length; n++) {
+    const s = M.seq[0];
+    if (s.t === undefined) {
+      s.t = s.w || 0;
+      if (s.msg) M.msg = s.msg;
+      if (s.do) s.do();
+      if (s.move !== undefined) mtlMove(L, s.move);
+      M.dirty = true;
+      if (M.seq[0] !== s) continue;                                    // do 裡面換掉了後面的步驟
+    }
+    if (s.move !== undefined) { if (M.stopped) { M.seq = []; M.busy = false; return; } if (M.mv) return; }
+    if (s.until && !s.until()) return;
+    if (s.t > 0) { s.t -= dt; return; }
+    M.seq.shift();
+  }
+}
+
+// ---------- 按鈕 ----------
+function mtlAct(L, a) {
+  const M = L.mtl, U = M.ui, m = t => { M.msg = t; };
+  M.dirty = true;
+  // EMO：按下中什麼都不能操作（只能切畫面）；旋轉復歸後要先按「異常清除」
+  const nav = a === 'menu' || a === 'close' || a.startsWith('pg:') || a === 'popAuto' || a === 'popMode' || a === 'lock' || a === 'na' || a === 'alarmStop';
+  if (M.emo && !nav) return m('EMO 緊急停止中：先把 EMO 旋轉復歸，再按「異常清除」');
+  if (M.alarm && a === 'alarmClr') { M.alarm = false; log(`✔ ${L.name} MTL 異常清除`); return m(M.mode === 'auto' ? '異常清除：按「自動運轉操作 → 運轉啟動」恢復自動運轉' : '異常清除完成'); }
+  if (M.alarm && !nav) return m('異常中（EMO）：請先按「異常清除」');
+  if (a === 'menu') { U.pop = U.pop === 'menu' ? null : 'menu'; return; }
+  if (a === 'close') { U.pop = null; return; }
+  if (a === 'popAuto') { U.pop = 'auto'; return; }
+  if (a === 'popMode') { U.pop = 'mode'; return; }
+  if (a === 'ctlUp') { if (!(M.mode === 'auto' && M.run)) return m('要在自動模式＋運轉啟動下才能切上位控制'); M.ctrlF = '上位控制'; return m('控制權：上位控制'); }
+  if (a === 'ctlLo') { if (M.seq.length) return m('叫車流程進行中，不能切本地控制'); M.ctrlF = '本地控制'; return m('控制權：本地控制（OHTC 叫車、系統送修暫時無效）'); }
+  if (a.startsWith('pg:')) { U.pg = a.slice(3); U.pop = null; return; }
+  if (a === 'lock') return;
+  if (a === 'na') return m('這個畫面的內容還沒做');
+  if (a === 'alarmStop') return m('警報停止：蜂鳴器關閉');
+  if (a === 'alarmClr') return m('異常清除');
+  if (a === 'key') { U.pop = 'kb'; U.kb = ''; return; }
+  if (a.startsWith('n:')) { if (U.kb.length < 3) U.kb += a.slice(2); return; }
+  if (a === 'bs') { U.kb = U.kb.slice(0, -1); return; }
+  if (a === 'clr') { U.kb = ''; return; }
+  if (a === 'ent') { if (!U.kb) return m('請輸入車號'); M.cid = String(+U.kb).padStart(2, '0'); U.pop = null; return m(`Car ID 設為 ${M.cid}${mtlByCid(M.cid) ? `（V${M.cid}）` : '（找不到這台車）'}`); }
+  if (a === 'auto') {
+    if (M.seq.length || M.mv) return m('動作中不能切模式');
+    if (!mtlAtUp(L) || M.aln !== 'clamp' || M.hid !== 'out') return m('切自動前，台面要在 UP、ALN 夾緊、HID 伸出');
+    M.mode = 'auto'; M.ctrlF = null; if (U.pg === 'manual') U.pg = 'main'; return m('切成自動模式，再按「運轉啟動」');
+  }
+  if (a === 'manual') { if (M.seq.length || M.mv) return m('動作中不能切模式'); M.mode = 'manual'; M.run = false; M.ctrlF = null; return m('切成手動模式（自動切到本地控制，系統不會派車過來）'); }
+  if (a === 'run') { if (M.mode !== 'auto') return m('要先切「自動模式」才能運轉啟動'); M.run = true; M.ctrlF = null; return m('運轉啟動：自動切到上位控制，可以用人員叫車'); }
+  if (a === 'halt') { M.run = false; M.ctrlF = null; return m(M.seq.length || M.mv ? '運轉停止：自動動作暫停（按運轉啟動繼續）' : '運轉停止（自動切到本地控制）'); }
+  const callOk = () => {
+    if (!(M.mode === 'auto' && M.run)) { m('人員叫車要在「自動模式＋運轉啟動」下'); return false; }
+    if (mtlCtrl(M) !== '上位控制') { m('目前是本地控制，OHTC 叫車無效（模式設定 → 上位控制）'); return false; }
+    return true;
+  };
+  if (a === 'carOut') {
+    if (!callOk()) return;
+    if (M.seq.length || M.mv) return m('動作中');
+    if (L.busy) return m(mtlCar(L) ? '台面上已經有車' : `${L.busy.id} 正在開過來`);
+    if (!mtlAtUp(L) || M.aln !== 'clamp' || M.hid !== 'out') return m('台面要在 UP、ALN 夾緊、HID 伸出');
+    const cid = M.cid, fail = why => { M.hs.oRep = 1; M.hs.oRc = '1'; M.msg = `OHTC 回覆 Return Code 1：${why}`;
+      M.seq.splice(1, Infinity, { w: 2.5 }, { do: () => { M.hs.oReq = M.hs.oRep = M.hs.oSafe = 0; M.hs.oRc = '----'; M.hs.oCid = '00'; M.busy = false; } }); };
+    let v = null;
+    M.busy = 'out';
+    M.seq = [{ do: () => { M.hs.oReq = 1; M.hs.oCid = cid; }, msg: `MTL Car Out Request：叫 ${cid} 號車`, w: 0.9 },
+      { do: () => { v = mtlByCid(cid); const why = mtlCantCall(v, L); if (why) return fail(why); M.hs.oRep = 1; M.hs.oRc = '0'; M.msg = 'OHTC 回覆 Car Out Reply'; }, w: 0.9 },
+      { do: () => { if (!mtlDispatch(v, L)) return fail('路線不通'); M.hs.oSafe = 1; M.msg = `Car Out Safe Check OK，OHTC 派 ${v.id} 開過來`; log(`🔧 ${L.name} 人員叫車：${v.id} 開往維修區`); } },
+      { until: () => mtlCar(L) === v },
+      { do: () => { M.seq.splice(1, Infinity, ...mtlLowerSteps(L, v)); } }];
+    return;
+  }
+  if (a === 'cancelOut') {
+    if (M.busy !== 'out') return m('沒有進行中的 Car out 命令');
+    const v = L.busy; if (v && mtlCar(L)) return m('車已經進台面，不能取消');
+    if (v) { v.state = 'idle'; v.maintReq = null; v.lifter = null; v.target = null; v.route = []; L.busy = null; }
+    M.seq = []; M.busy = false; M.hs.oReq = M.hs.oRep = M.hs.oSafe = 0; M.hs.oRc = '----'; M.hs.oCid = '00';
+    return m('已取消 Car out 命令');
+  }
+  if (a === 'carIn') {
+    if (!callOk()) return;
+    if (M.seq.length || M.mv) return m('動作中');
+    if (!mtlCar(L)) return m('台面上沒有車');
+    M.busy = 'in'; M.inDone = false; M.autoRepair = false; M.seq = mtlCarInSteps(L, false); return;
+  }
+  if (a === 'inDone') { if (!M.inDone) return m('還沒有完成入車的車'); M.inDone = false; M.hs.iReq = M.hs.iRep = M.hs.iSafe = 0; M.hs.iRc = '----'; M.hs.iCid = '00'; return m('入車完成確認'); }
+  if (a === 'servoStop') { if (M.mv) { M.mv = 0; M.stopped = true; return m('伺服軸停止：升降中斷'); } return m('伺服軸停止'); }
+  // 以下是手動模式的操作
+  const man = () => { if (M.mode !== 'manual') { m('要先切「手動模式」（主畫面 → 自動運轉操作）'); return false; } if (M.seq.length || M.mv) { m('動作中'); return false; } return true; };
+  const linked = () => mtlAtUp(L) && M.stp === 'in' && M.hid === 'out' && M.aln === 'clamp';
+  if (a === 'driveIn') {
+    if (!man()) return;
+    if (L.busy) return m(mtlCar(L) ? '台面上已經有車' : `${L.busy.id} 正在開過來`);
+    if (!linked()) return m('台面要在 UP、ALN 夾緊（STP 縮回）、HID 伸出，車才開得進來');
+    const v = mtlByCid(M.cid), why = mtlCantCall(v, L); if (why) return m(`不能開進來：${why}（車號在「人員叫車操作」的 Car ID 設定）`);
+    if (!mtlDispatch(v, L)) return m('路線不通');
+    log(`🔧 人員把 ${v.id} 手動開往${L.name}`);
+    return m(`（模擬）人員把 ${v.id} 手動開往維修區，開到台面上 Car.E 會熄滅`);
+  }
+  if (a === 'driveOut') {
+    if (!man()) return;
+    if (!mtlCar(L)) return m('台面上沒有車');
+    if (!linked()) return m('台面要在 UP、ALN 夾緊（STP 縮回）、HID 伸出，車才開得出去');
+    mtlRelease(L); return m('（模擬）人員把天車手動開出維修區');
+  }
+  if (a === 'alnC') { if (!man()) return; if (!mtlAtUp(L)) return m('MTL 不在 UP 位置，ALN 不能夾緊'); mtlSetAln(M, 'clamp'); return m('歸正 ALN 夾緊 → STP(B) 自動縮回'); }
+  if (a === 'alnL') { if (!man()) return; if (L.busy && !mtlCar(L)) return m(`${L.busy.id} 正在開過來，ALN 不能放鬆`); mtlSetAln(M, 'loose'); return m('歸正 ALN 放鬆 → STP(B) 自動伸出'); }
+  if (a === 'hidO') { if (!man()) return; if (!mtlAtUp(L)) return m('台面不在 UP，HID 不能伸出'); M.hid = 'out'; return m('HID 伸出'); }
+  if (a === 'hidI') { if (!man()) return; M.hid = 'in'; return m('HID 縮回'); }
+  if (a === 'stpO') { if (!man()) return; M.stp = 'out'; return m('STP(B) 伸出'); }
+  if (a === 'stpI') { if (!man()) return; if (M.aln === 'loose') return m('ALN 放鬆中，STP(B) 要擋著，不能縮回'); M.stp = 'in'; return m('STP(B) 縮回'); }
+  if (['upE', 'upC', 'dnE', 'dnC'].includes(a)) {
+    if (!man()) return;
+    const withCar = a.endsWith('C'), car = mtlCar(L), dn = a.startsWith('dn');
+    if (withCar && !car) return m('台面上沒有車，請用「無車」定位');
+    if (!withCar && car) return m('台面上有車，請用「有車」定位');
+    if (!withCar && L.busy) return m(`${L.busy.id} 正在開過來，台面不能動`);
+    if (dn) { if (M.aln !== 'loose') return m('ALN 還夾著，先「歸正ALN 放鬆」才能降'); if (M.hid !== 'in') return m('HID 還伸著，先「HID 縮回」才能降'); if (mtlAtDn(L)) return m('已經在下定位'); }
+    else if (mtlAtUp(L)) return m('已經在上定位');
+    mtlMove(L, dn ? 1 : 0); return m(`${withCar ? '有車' : '無車'}${dn ? '下' : '上'}定位`);
+  }
+}
+
+// ---------- 畫面（畫在畫布上，貼到 3D 螢幕）----------
+const MTL_STY = { b: ['#1d6fd6', '#fff'], c: ['#4cc6e6', '#0b2a3a'], g: ['#2fcf3a', '#0a3a0a'], r: ['#e2332b', '#fff'], d: ['#5b636b', '#c9ced3'], gr: ['#5b636b', '#eee'], k: ['#111', '#ffd04a'] };
+function mtlRR(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.lineTo(x + w - r, y); g.quadraticCurveTo(x + w, y, x + w, y + r); g.lineTo(x + w, y + h - r); g.quadraticCurveTo(x + w, y + h, x + w - r, y + h); g.lineTo(x + r, y + h); g.quadraticCurveTo(x, y + h, x, y + h - r); g.lineTo(x, y + r); g.quadraticCurveTo(x, y, x + r, y); g.closePath(); }
+function mtlTxt(g, s, x, y, size, color, align = 'center') {
+  g.font = `${size}px ${MTL_FONT}`; g.fillStyle = color; g.textAlign = align; g.textBaseline = 'middle';
+  const ls = String(s).split('\n'), lh = size * 1.18; ls.forEach((t, i) => g.fillText(t, x, y + (i - (ls.length - 1) / 2) * lh));
+}
+function mtlBox(g, x, y, w, h, fill, txt, size = 18, color = '#111', align = 'center') {
+  g.fillStyle = fill; g.fillRect(x, y, w, h);
+  if (txt !== undefined) mtlTxt(g, txt, align === 'left' ? x + 8 : x + w / 2, y + h / 2, size, color, align);
+}
+function mtlBtn(D, x, y, w, h, label, sty, a, size = 20, dim) {
+  const g = D.g, [bg, fg] = MTL_STY[sty || 'b'], pressed = a && D.M.ui.press === a;
+  g.globalAlpha = dim ? 0.55 : 1;
+  mtlRR(g, x, y, w, h, 5); g.fillStyle = bg; g.fill();
+  if (pressed) { g.fillStyle = 'rgba(0,0,0,.28)'; g.fill(); }
+  g.lineWidth = 2; g.strokeStyle = '#333'; g.stroke();
+  mtlTxt(g, label, x + w / 2, y + h / 2 + (pressed ? 2 : 0), size, fg);
+  g.globalAlpha = 1;
+  if (a) D.hits.push({ x, y, w, h, a });
+}
+function mtlLamp(g, x, y, w, h, label, on, al) {
+  g.fillStyle = al ? '#e2332b' : on ? '#2fcf3a' : '#3b4148'; g.fillRect(x, y, w, h);
+  g.strokeStyle = '#333'; g.lineWidth = 2; g.strokeRect(x + 1, y + 1, w - 2, h - 2);
+  mtlTxt(g, label, x + w / 2, y + h / 2, 17, al ? '#fff' : on ? '#0a3a0a' : '#ddd');
+}
+function mtlDot(g, x, y, on) { g.beginPath(); g.arc(x, y, 9, 0, Math.PI * 2); g.fillStyle = on ? '#39e23f' : '#333'; g.fill(); }
+// 俯視圖（照現場畫面）：HID 三組「II」在上面那條軌道、ALN 兩組在下面、STP(B) 在台面右邊；伸出＝黃、收回＝灰
+function mtlDiag(D, ox, oy, s) {
+  const g = D.g, M = D.M, L = D.L, ho = M.hid === 'out', ac = M.aln === 'clamp', so = M.stp === 'out';
+  const YEL = '#f2c21b', GRY = '#a9b0b6', CAP = '#6b7178', GRN = '#2fcf3a', OFF = '#cfd3d6';
+  const pass = simTime < M.passT ? M.passSide : null, eL = pass === 'F' ? OFF : GRN, eR = pass === 'B' ? OFF : GRN, cE = mtlCar(L) ? OFF : GRN;
+  g.save(); g.translate(ox, oy); g.scale(s, s);
+  const R = (x, y, w, h, c, st) => { g.fillStyle = c; g.fillRect(x, y, w, h); if (st) { g.strokeStyle = st; g.lineWidth = 1 / s * 1.5; g.strokeRect(x, y, w, h); } };
+  const T = (t, x, y, c = '#111', al = 'left') => { g.font = `9px ${MTL_FONT}`; g.fillStyle = c; g.textAlign = al; g.textBaseline = 'alphabetic'; g.fillText(t, x, y); };
+  const II = (x, y, Lh, col, up) => { const w = 18;
+    if (!up) { R(x, y, w, 6, CAP); R(x + 3, y + 6, 4, Lh, col); R(x + 11, y + 6, 4, Lh, col); R(x, y + 6 + Lh, w, 5, col); }
+    else { R(x, y - 6, w, 6, CAP); R(x + 3, y - 6 - Lh, 4, Lh, col); R(x + 11, y - 6 - Lh, 4, Lh, col); R(x, y - 11 - Lh, w, 5, col); } };
+  T('E(F)', 6, 12); T('ALN(F)', 64, 12); T('HID取電器', 128, 12); T('ALN(B)', 236, 12); T('E(B)', 300, 12);
+  R(60, 34, 210, 136, '#2f6fd6');
+  R(6, 22, 320, 14, '#e6e8ea', '#999');
+  R(10, 25, 9, 9, eL); R(24, 25, 9, 9, eL); T('P(F)', 8, 46);
+  R(296, 25, 9, 9, eR); R(310, 25, 9, 9, eR); T('P(B)', 286, 46);
+  R(118, 24, 12, 11, cE, '#555'); T('Car.E', 104, 48, '#fff');
+  [66, 150, 238].forEach(x => II(x, 24, ho ? 12 : 3, ho ? YEL : GRY, false));
+  R(125, 84, 80, 40, '#e9e3c8', '#bbb'); T('MTL', 165, 100, '#c79a00', 'center'); T('Stage', 165, 114, '#c79a00', 'center');
+  T(`${Math.round(L.rail * 100)}%`, 165, 140, '#fff', 'center');
+  T('STP(F)', 14, 104);
+  II(296, 58, so ? 16 : 3, so ? YEL : GRY, false); II(296, 150, so ? 16 : 3, so ? YEL : GRY, true); T('STP(B)', 286, 110);
+  R(6, 170, 320, 14, '#e6e8ea', '#999');
+  [66, 238].forEach(x => II(x, 182, ac ? 12 : 3, ac ? YEL : GRY, true));
+  T('ALN(F)', 64, 198); T('← Flow', 140, 198); T('ALN(B)', 236, 198);
+  g.restore();
+}
+function mtlLamps(D, x, y, w) {
+  const M = D.M, L = D.L, frozen = mtlFrozen(M);
+  [['Swing Sensor', !M.mv || frozen], ['UP Position', mtlAtUp(L)], ['Down Position', mtlAtDn(L)], ['HID步進啟動', M.hid === 'out'], ['HID步進異常', false, false]]
+    .forEach(([t, on], i) => mtlLamp(D.g, x, y + i * 56, w, 48, t, on));
+}
+const MTL_LEGEND = 'E=在席檢 P=凸出檢 (F)=前側 (B)=後側\n在席檢知：綠燈＝沒東西，不亮＝有東西';
+function mtlPageMain(D) {
+  const g = D.g, M = D.M;
+  mtlDiag(D, 10, 88, 1.62);
+  mtlTxt(g, MTL_LEGEND, 14, 462, 18, '#111', 'left');
+  mtlLamps(D, 606, 92, 150);
+  mtlBtn(D, 768, 92, 244, 84, '自動\n運轉操作', M.mode === 'auto' && M.run ? 'g' : 'b', 'popAuto', 22);
+  mtlBtn(D, 768, 188, 244, 64, '模式設定', 'b', 'popMode', 22);
+  mtlBtn(D, 768, 264, 244, 64, '半自動操作', 'b', 'na', 22);
+  const v = D.L.busy;
+  mtlBox(g, 768, 342, 244, 150, '#d6dade');
+  mtlTxt(g, `目前：${M.mode === 'auto' ? '自動模式' : '手動模式'}\n${M.run ? '運轉中' : '運轉停止'}\n${mtlCtrl(M)}${M.ctrlF ? '（手動指定）' : ''}\n台面：${v ? v.id + (mtlCar(D.L) ? '' : '（開過來中）') : '無車'}`, 780, 417, 19, '#111', 'left');
+}
+function mtlPageCall(D) {
+  const g = D.g, M = D.M, s = M.hs;
+  mtlBox(g, 12, 92, 180, 36, '#d6dade', 'Car ID Keyin', 19);
+  mtlBtn(D, 12, 132, 180, 74, M.cid, 'k', 'key', 42);
+  ['OHTC出車', 'MTL出車', 'MTL入車'].forEach((n, i) => {
+    const y = 222 + i * 118, on = (i < 2 && M.busy === 'out') || (i === 2 && M.busy === 'in');
+    mtlDot(g, 24, y + 10, on); mtlTxt(g, '動作中', 40, y + 10, 17, '#111', 'left');
+    mtlBtn(D, 12, y + 28, 180, 72, `${n}\n流程狀態`, 'gr', null, 18);
+  });
+  const table = (x, w, rows) => rows.forEach(([n, val, dot], i) => {
+    const y = 166 + i * 54;
+    mtlBox(g, x, y, w - 124, 50, '#d6dade', n, 17, '#111', 'left');
+    mtlBox(g, x + w - 122, y, 122, 50, '#22272c');
+    if (dot) mtlDot(g, x + w - 61, y + 25, val); else mtlTxt(g, val, x + w - 61, y + 25, 19, '#ffd04a');
+  });
+  mtlBtn(D, 206, 92, 194, 64, '取消Car out命令', 'c', 'cancelOut', 19);
+  mtlBtn(D, 406, 92, 194, 64, 'MTL Car out模式', 'c', 'carOut', 19);
+  table(206, 394, [['MTL Car Out Request', s.oReq, 1], ['Car NO. ID', s.oCid], ['Action Type', s.oReq ? 'Car Out' : 'Undefined'], ['Cancel', 'nothing'], ['MTL Car Out Reply', s.oRep, 1], ['OHTC Return Code', s.oRc], ['Car Out Safe Check', s.oSafe, 1]]);
+  mtlBtn(D, 612, 92, 198, 64, '入車完成確認', M.inDone ? 'g' : 'c', 'inDone', 19);
+  mtlBtn(D, 816, 92, 198, 64, 'MTL Car In模式', 'c', 'carIn', 19);
+  table(612, 402, [['MTL Car In Data Check Request', s.iReq, 1], ['Car NO. ID', s.iCid], ['MTL Car In Reply', s.iRep, 1], ['OHTC Return Code', s.iRc], ['Car In Safe Check', s.iSafe, 1]]);
+}
+function mtlPageManual(D) {
+  const g = D.g, M = D.M, L = D.L, car = !!mtlCar(L);
+  mtlDiag(D, 8, 86, 1.44);
+  [['alnC', '歸正ALN\n夾緊', M.aln === 'clamp'], ['hidO', 'HID伸出', M.hid === 'out'], ['stpO', 'STP (B)\n伸出', M.stp === 'out'],
+   ['alnL', '歸正ALN\n放鬆', M.aln === 'loose'], ['hidI', 'HID縮回', M.hid === 'in'], ['stpI', 'STP (B)\n縮回', M.stp === 'in']]
+    .forEach(([a, t, on], i) => mtlBtn(D, 10 + (i % 3) * 172, 392 + Math.floor(i / 3) * 68, 166, 62, t, on ? 'g' : 'c', a, 19));
+  mtlBtn(D, 10, 530, 256, 60, '（模擬）人員把天車\n手動開進來', 'gr', 'driveIn', 17);
+  mtlBtn(D, 272, 530, 256, 60, '（模擬）人員把天車\n手動開出去', 'gr', 'driveOut', 17);
+  mtlLamps(D, 540, 92, 138);
+  g.strokeStyle = '#4cc6e6'; g.lineWidth = 2; g.strokeRect(690, 90, 324, 500);
+  mtlTxt(g, 'MTL 現在位置值', 702, 120, 18, '#111', 'left');
+  mtlBox(g, 860, 104, 144, 34, '#111', `${mtlPosMm(L).toFixed(4)}mm`, 17, '#39e23f');
+  mtlTxt(g, '電機負載', 702, 166, 18, '#111', 'left');
+  mtlBox(g, 860, 150, 144, 34, '#111', `${M.load.toFixed(1)}%`, 17, '#39e23f');
+  mtlBtn(D, 702, 200, 148, 78, '無車上\n定位', 'c', 'upE', 20);
+  mtlBtn(D, 856, 200, 148, 78, '有車上\n定位', mtlAtUp(L) && car ? 'g' : 'c', 'upC', 20);
+  mtlBtn(D, 702, 286, 148, 78, '無車下\n定位', 'c', 'dnE', 20);
+  mtlBtn(D, 856, 286, 148, 78, '有車下\n定位', mtlAtDn(L) && car ? 'g' : 'c', 'dnC', 20);
+  mtlBtn(D, 702, 380, 302, 84, '伺服軸\n停止', 'r', 'servoStop', 22);
+  mtlTxt(g, '*The MTL is not UP position &\nthe ALN is for clamping.*\n*STP automatic extension.*', 710, 530, 15, '#111', 'left');
+}
+function mtlPopup(D) {
+  const g = D.g, M = D.M, U = M.ui, ctrl = mtlCtrl(M);
+  if (!U.pop) return;
+  g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(0, 0, MTL_W, MTL_H);
+  D.hits.length = 0;                                                      // 彈出視窗蓋住的按鈕都按不到
+  const win = (x, y, w, h, title) => { g.fillStyle = '#b9c0c7'; g.fillRect(x, y, w, h); g.strokeStyle = '#111'; g.lineWidth = 3; g.strokeRect(x, y, w, h);
+    mtlBox(g, x, y, w, 40, '#1d6fd6', title, 20, '#fff', 'left'); mtlBtn(D, x + w - 44, y + 4, 38, 32, '✕', 'd', 'close', 20); };
+  if (U.pop === 'menu') {
+    const au = M.mode === 'auto', x0 = 206, y0 = 150;
+    g.fillStyle = '#2b5fb4'; g.fillRect(x0, y0, 612, 430); g.strokeStyle = '#111'; g.lineWidth = 3; g.strokeRect(x0, y0, 612, 430);
+    const items = [['pg:manual', '手動操作', 1, U.pg === 'manual'], ['na', '操作畫面#06', 2], ['na', '伺服手動操作', 1], ['na', '操作畫面#07', 2], ['pg:call', '人員叫車操作', 0, U.pg === 'call'],
+      ['na', '操作畫面#08', 2], ['na', '操作畫面#04', 2], ['na', '循環測試', 1], ['na', '操作畫面#05', 2], ['na', '[工程]維護作業', 1]];
+    items.forEach(([a, t, kind, sel], i) => {
+      const x = x0 + 12 + (i % 2) * 300, y = y0 + 12 + Math.floor(i / 2) * 68;
+      if (kind === 1 && au) mtlBtn(D, x, y, 288, 60, t, 'd', 'lock', 21, true);          // 自動模式：只能用人員叫車操作，其他變灰按不到
+      else mtlBtn(D, x, y, 288, 60, t, kind === 2 ? 'd' : sel ? 'g' : 'b', a, 21);
+    });
+    mtlBtn(D, x0 + 12, y0 + 360, 588, 58, '關閉', 'gr', 'close', 21);
+  } else if (U.pop === 'auto') {
+    const x = 352, y = 150; win(x, y, 320, 330, 'MASTER');
+    mtlBtn(D, x + 14, y + 54, 292, 60, '自動模式', M.mode === 'auto' ? 'g' : 'c', 'auto', 22);
+    mtlBtn(D, x + 14, y + 122, 292, 60, '手動模式', M.mode === 'manual' ? 'g' : 'c', 'manual', 22);
+    mtlBtn(D, x + 14, y + 190, 292, 60, '運轉啟動', M.run ? 'g' : 'c', 'run', 22);
+    mtlBtn(D, x + 14, y + 258, 292, 60, '運轉停止', U.press === 'halt' ? 'r' : 'c', 'halt', 22);   // 按住的時候才是紅色
+  } else if (U.pop === 'mode') {
+    const x = 352, y = 170; win(x, y, 320, 270, '模式設定');
+    mtlBtn(D, x + 14, y + 54, 292, 60, '上位控制', ctrl === '上位控制' ? 'g' : 'c', 'ctlUp', 22);
+    mtlBtn(D, x + 14, y + 122, 292, 60, '本地控制', ctrl === '本地控制' ? 'g' : 'c', 'ctlLo', 22);
+    mtlTxt(g, '平常會自動切換：自動模式＋運轉中\n是上位控制，其他是本地控制', x + 16, y + 226, 17, '#111', 'left');
+  } else if (U.pop === 'kb') {
+    const x = 362, y = 110; win(x, y, 300, 470, 'Car ID');
+    mtlBox(g, x + 14, y + 52, 272, 56, '#111'); mtlTxt(g, U.kb || ' ', x + 274, y + 80, 38, '#ffd04a', 'right');
+    const keys = ['7', '8', '9', '4', '5', '6', '1', '2', '3', 'CLR', '0', 'BS'];
+    keys.forEach((k, i) => { const bx = x + 14 + (i % 3) * 92, by = y + 120 + Math.floor(i / 3) * 66;
+      mtlBtn(D, bx, by, 86, 58, k, /\d/.test(k) ? 'gr' : 'c', /\d/.test(k) ? 'n:' + k : k === 'CLR' ? 'clr' : 'bs', 26); });
+    mtlBtn(D, x + 14, y + 392, 132, 62, 'ESC', 'r', 'close', 24);
+    mtlBtn(D, x + 154, y + 392, 132, 62, 'ENT', 'g', 'ent', 24);
+  }
+}
+function mtlDraw(L) {
+  const M = L.mtl, S = L.vis.mtl, g = S.g, U = M.ui, D = { g, M, L, hits: [] };
+  const now = new Date(), d2 = n => String(n).padStart(2, '0');
+  g.fillStyle = '#a3abb4'; g.fillRect(0, 0, MTL_W, MTL_H);
+  const title = { main: '主畫面', call: '人員叫車操作', manual: '手動運轉操作' }[U.pg];
+  g.fillStyle = '#555'; g.fillRect(0, 0, MTL_W, 82);
+  mtlBox(g, 0, 0, 62, 46, '#c8ccd0', 'ASM', 18);
+  mtlBox(g, 64, 0, 150, 46, '#c8ccd0', `${now.getFullYear()}/${d2(now.getMonth() + 1)}/${d2(now.getDate())}\n${d2(now.getHours())}:${d2(now.getMinutes())}:${d2(now.getSeconds())}`, 16);
+  mtlBox(g, 216, 0, 74, 46, M.alarm ? '#e2332b' : '#333', '異常\n警報', 16, M.alarm ? '#fff' : '#eee');
+  mtlBox(g, 292, 0, MTL_W - 292, 46, '#1aa3e0', `${title}　${L.name}`, 26, '#fff');
+  const ctrl = mtlCtrl(M);
+  mtlBox(g, 0, 48, 140, 32, '#cfd8e0', 'LCS Alive', 17, '#555');
+  mtlBox(g, 142, 48, 140, 32, '#333', M.mode === 'auto' ? (M.run ? '自動啟動' : '自動模式') : '手動模式', 17, '#eee');
+  mtlBox(g, 284, 48, 100, 32, '#333', 'Unuse', 17, '#eee');
+  mtlBox(g, 386, 48, 140, 32, ctrl === '上位控制' ? '#c9a6f0' : '#f2d64a', ctrl, 17, '#222');
+  ({ main: mtlPageMain, call: mtlPageCall, manual: mtlPageManual })[U.pg](D);
+  mtlBox(g, 0, 598, MTL_W, 40, '#1c1f22', M.msg || ' ', 20, '#ffd04a', 'left');
+  g.fillStyle = '#8c949c'; g.fillRect(0, 638, MTL_W, MTL_H - 638);
+  [['pg:main', '主畫面', U.pg === 'main' ? 'g' : 'b'], ['menu', '操作畫面', U.pg !== 'main' ? 'g' : 'b'], ['na', '監視畫面'], ['na', '參數設定'], ['na', '紀錄資料'], ['na', '異常訊息'], ['alarmStop', '警報停止'], ['alarmClr', '異常清除', 'r']]
+    .forEach(([a, t, sty], i) => mtlBtn(D, 4 + i * 127.5, 644, 123.5, 70, t, sty || 'b', a, 20));
+  mtlPopup(D);
+  S.hits = D.hits; S.tex.needsUpdate = true; M.dirty = false;
+}
+// 每幀：鏡頭附近的螢幕每 0.15 秒重畫一次（時間、位置值、燈號），按了按鈕馬上重畫
+function mtlScreens(dt) {
+  for (const L of LIFTERS) {
+    const M = L.mtl, S = L.vis.mtl; M.drawT -= dt;
+    const near = camera.position.distanceTo(S.center) < 25;
+    if (M.dirty && near || near && M.drawT <= 0) { M.drawT = 0.15; mtlDraw(L); mtlCabinet(L); }
+  }
+}
+
+// 控制櫃上的 EMO：按下＝緊急停止（卡住），再按一次＝旋轉復歸（還要到螢幕按「異常清除」）
+function mtlEmo(L) {
+  const M = L.mtl, C = L.vis.cab; M.dirty = true;
+  if (!M.emo) {
+    M.emo = true; M.alarm = true; M.run = false; M.ctrlF = null; M.ui.pop = null;
+    if (M.mode === 'manual' && M.mv) { M.mv = 0; M.stopped = true; }   // 手動升降：直接中斷；自動流程：暫停在原地，復歸後按運轉啟動繼續
+    M.msg = 'EMO 緊急停止：所有動作停止'; log(`🛑 ${L.name} MTL 按下 EMO，緊急停止`);
+  } else {
+    M.emo = false; M.msg = 'EMO 已旋轉復歸，請按「異常清除」'; log(`${L.name} MTL EMO 旋轉復歸`);
+  }
+  C.emoG.position.z = M.emo ? 0.016 : 0;                                // 按下去卡住：蘑菇頭往櫃子裡縮
+  mtlDraw(L); mtlCabinet(L);
+}
+// 控制櫃面板上的燈和表頭（maintenance.js 做的外觀）：綠燈＝自動運轉中、紅燈＝運轉停止／EMO（EMO 閃）；表頭顯示台面往下降了幾 mm
+function mtlCabinet(L) {
+  const M = L.mtl, C = L.vis.cab; if (!C) return;
+  C.runLamp.emissiveIntensity = M.mode === 'auto' && M.run && !M.alarm ? 1.4 : 0.08;
+  C.alarmLamp.emissiveIntensity = M.alarm ? (Math.sin(performance.now() / 160) > 0 ? 1.6 : 0.15) : M.mode === 'auto' && !M.run ? 1.2 : 0.08;
+  const txt = ((H - liftY(L.rail)) * 1000).toFixed(2);
+  if (txt === C.meterText) return;
+  C.meterText = txt;
+  const { x, c, t } = C.meter, w = c.width, h = c.height;
+  x.fillStyle = '#120404'; x.fillRect(0, 0, w, h);
+  x.fillStyle = '#ff2b2b'; x.font = `bold ${Math.round(h * 0.78)}px Consolas,"Courier New",monospace`; x.textBaseline = 'middle';
+  x.textAlign = 'left'; x.fillText('0', w * 0.04, h * 0.54);
+  x.textAlign = 'right'; x.fillText(txt, w * 0.95, h * 0.54);
+  t.needsUpdate = true;
+}
+
+// ---------- 螢幕（3D）與點擊 ----------
+function mtlBuildScreen(L) {
+  const LF = L.vis, cv = document.createElement('canvas'); cv.width = MTL_W; cv.height = MTL_H;
+  const tex = new THREE.CanvasTexture(cv); tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const scr = new THREE.Mesh(new THREE.PlaneGeometry(MTL_SW, MTL_SW * MTL_H / MTL_W), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+  const p = LF.panel; p.material.color.setHex(0x1a1d21); p.material.emissive.setHex(0x000000);   // 原本的藍色面板變成螢幕的黑框
+  scr.position.set(p.position.x, p.position.y, p.position.z - 0.0105); scr.rotation.y = Math.PI;    // 正面朝控制箱前方（-z）
+  p.parent.add(scr); scr.updateMatrixWorld(true);
+  scr.userData.lifter = L;
+  const center = scr.getWorldPosition(new THREE.Vector3()), normal = new THREE.Vector3(0, 0, 1).applyQuaternion(scr.getWorldQuaternion(new THREE.Quaternion()));
+  LF.mtl = { cv, g: cv.getContext('2d'), tex, mesh: scr, center, normal, hits: [] };
+}
+LIFTERS.forEach(L => { mtlInit(L); mtlBuildScreen(L); mtlDraw(L); });
+
+// 走到螢幕正前方（人員視角），面向螢幕：從目前的鏡頭慢慢移過去（walk.js 的 walkFly）
+function mtlApproach(L) {
+  const S = L.vis.mtl, n = S.normal, d = 0.62;
+  const dir = camera.getWorldDirection(new THREE.Vector3()), p0 = camera.position.clone();
+  const yaw0 = Math.atan2(-dir.x, -dir.z), pitch0 = Math.asin(Math.max(-1, Math.min(1, dir.y)));   // 現在鏡頭的朝向（俯瞰時也一樣算）
+  if (!walkOn) enterWalk();
+  walkFly(p0, yaw0, pitch0, new THREE.Vector3(S.center.x + n.x * d, WALK.eye, S.center.z + n.z * d), Math.atan2(n.x, n.z), Math.atan2(S.center.y - WALK.eye, d));
+  L.mtl.msg = L.mtl.msg || '點螢幕上的按鈕操作'; L.mtl.dirty = true;
+}
+// 「系統功能」的車輛維修區卡片：直接用人員視角站到控制箱螢幕前
+document.getElementById('btnMtlWalk1').onclick = () => mtlApproach(LIFTERS[0]);
+document.getElementById('btnMtlWalk2').onclick = () => mtlApproach(LIFTERS[1]);
+{
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), cv = renderer.domElement;
+  let held = null;
+  const pick = e => {
+    const r = cv.getBoundingClientRect();
+    ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    return ray.intersectObjects(targets, false)[0] || null;
+  };
+  const targets = [];                                                   // 螢幕＋EMO 蘑菇頭
+  LIFTERS.forEach(L => { targets.push(L.vis.mtl.mesh); L.vis.cab.emoHit.forEach(m => { m.userData.lifter = L; m.userData.emo = true; targets.push(m); }); });
+  // 用捕獲階段先攔下來：點到螢幕就不要讓視角拖曳、點選天車那些處理收到
+  window.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || e.target !== cv) return;
+    const h = pick(e); if (!h) return;
+    e.stopPropagation(); e.preventDefault();
+    const L = h.object.userData.lifter, M = L.mtl, S = L.vis.mtl;
+    if (!walkOn || h.distance > MTL_NEAR) { mtlApproach(L); return; }
+    if (h.object.userData.emo) { mtlEmo(L); return; }
+    const x = h.uv.x * MTL_W, y = (1 - h.uv.y) * MTL_H;
+    const hit = S.hits.slice().reverse().find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+    if (!hit) return;
+    M.ui.press = hit.a; held = L;
+    mtlAct(L, hit.a); mtlDraw(L);
+  }, true);
+  window.addEventListener('pointerup', e => {
+    if (!held) return;
+    const L = held; held = null; e.stopPropagation();
+    L.mtl.ui.press = null; mtlDraw(L);
+  }, true);
 }
 
 ;
@@ -7123,9 +7747,10 @@ function e84DemoAttach(v) {
   if (!v) { D.note = '正在等一台天車接到機台的取放貨任務…'; e84DemoRender(); return; }
   D.v = v; D.port = e84DemoPort(v); D.op = v.state === 'toPick' ? 'pick' : 'drop'; D.step = -1; D.samples = []; D.done = false; D.note = '';
   setFollow(v);
-  // 鏡頭拉近到天車斜後上方
+  // 鏡頭慢慢拉近到天車斜後上方（walk.js 的 orbitFly，飛的途中一路追著車）
   v.group.getWorldPosition(tmp); tmp.y -= 1.5;
-  controls.target.copy(tmp); camera.position.set(tmp.x + 6, tmp.y + 3.2, tmp.z + 6);
+  const off = new THREE.Vector3(6, 3.2, 6);
+  orbitFly(tmp.clone().add(off), tmp.clone(), v, off);
   e84DemoRender();
 }
 function stopE84Demo(silent) {
@@ -7419,6 +8044,7 @@ function updateVisuals(t) {
     if (v.offline && !v.job && !v.fault && ledC !== C.purple) { ledC = C.white; ledK = 0.45; }   // 下線（沒有任務）：暗白色
     if (v.manual && !v.fault) { ledC = C.amber; ledK = 1.4; }                              // 手動模式：黃燈
     if (v.state === 'toMaint' || MAINT_STATES.includes(v.state)) { ledC = C.cyan; ledK = v.state === 'repair' ? 1.2 : 1.6 * pulse; }   // 維修區：青色
+    if (v.standby > simTime && !v.manual) { ledC = C.white; ledK = 1.1; }   // 剛復歸上線：先白燈待機
     if (v.fault) { ledC = C.red; ledK = 1.8 * pulse; }                // 異常：紅燈閃
     if (v.homing) { ledC = Math.sin(t * 6) > 0 ? C.red : C.green; ledK = 1.6; }   // 歸原點中：紅綠交替
     if (near) {
@@ -7489,11 +8115,13 @@ function loop(now) {
   if (e84Demo) e84DemoTick();
   pioVisuals(clock.elapsedTime);                                   // 機台端 E84 PIO 燈號（要在 updateVisuals 前，燈號一起寫回）
   updateVisuals(clock.elapsedTime);
+  mtlScreens(dt);                                                       // 維修區控制箱的 MTL 觸控螢幕
   alarmTick(paused ? 0 : dt * speed);
   updateLabelLod(dt);
   if (walkOn) walkTick(dt);                                             // 人員視角：自己控制鏡頭
   else {
-    if (followed) {
+    if (orbitAnim) orbitFlyTick(dt);                                    // 從人員視角回俯瞰：慢慢飛回去（walk.js）
+    if (followed && !(orbitAnim && orbitAnim.track)) {                  // 飛過去的途中由動畫負責跟車
       followed.group.getWorldPosition(tmp); tmp.y -= 1.5;
       tmp.sub(controls.target); controls.target.add(tmp); camera.position.add(tmp);
     }

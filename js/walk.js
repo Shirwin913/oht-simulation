@@ -21,7 +21,9 @@ function walkBlocked(x, z, r = 0.3) {
 }
 function enterWalk() {
   if (walkOn) return;
-  setFollow(null);
+  setFollow(null); orbitAnim = null;
+  const cd = camera.getWorldDirection(new THREE.Vector3()), p0 = camera.position.clone();
+  const yaw0 = Math.atan2(-cd.x, -cd.z), pitch0 = Math.asin(Math.max(-1, Math.min(1, cd.y)));   // 現在俯瞰鏡頭的朝向：從這裡慢慢飛到地上
   if (!WALK.obstacles) WALK.obstacles = walkObstacles();
   WALK.saved = { cam: camera.position.clone(), target: controls.target.clone() };
   // 站在目前畫面中心點的地上，面向原本鏡頭看的方向；如果剛好在機台裡面，就往旁邊找空地
@@ -30,20 +32,24 @@ function enterWalk() {
   dir.normalize();
   let x = controls.target.x, z = controls.target.z;
   for (let r = 0; r < 15 && walkBlocked(x, z, 1.0); r += 0.5) for (let k = 0; k < 16; k++) { const a = k / 16 * Math.PI * 2, tx = controls.target.x + Math.cos(a) * r, tz = controls.target.z + Math.sin(a) * r; if (!walkBlocked(tx, tz, 1.0)) { x = tx; z = tz; break; } }   // 找一個四周至少 1 m 空的地方
-  WALK.yaw = Math.atan2(-dir.x, -dir.z); WALK.pitch = 0.18;               // 稍微抬頭，一進來就看得到軌道
-  camera.position.set(x, WALK.eye, z);
   walkOn = true; controls.enabled = false; camera.rotation.order = 'YXZ';
   walkCeiling().visible = true; WALK.bg = scene.background; scene.background = new THREE.Color(0x3a424c);   // 從地上看：有天花板，不是黑色的天空
+  walkFly(p0, yaw0, pitch0, new THREE.Vector3(x, WALK.eye, z), Math.atan2(-dir.x, -dir.z), 0.18);   // 稍微抬頭，一進來就看得到軌道
   document.getElementById('btnWalk').classList.add('on'); document.getElementById('btnWalk').textContent = '🦅 俯瞰視角';
-  document.getElementById('hint').textContent = '人員視角：W/A/S/D 或方向鍵走路 · Shift 快走 · 按住滑鼠拖曳轉頭 · 滾輪往前後 · Esc 回到俯瞰';
+  document.getElementById('hint').textContent = '人員視角：W/A/S/D 或方向鍵走路 · Shift 快走 · 按住滑鼠拖曳轉頭 · 滾輪往前後 · 點維修區控制箱的螢幕可以操作 MTL · Esc 回到俯瞰';
   walkAim();
 }
-function exitWalk() {
+function exitWalk(instant) {
   if (!walkOn) return;
-  walkOn = false; controls.enabled = true; WALK.keys.clear(); WALK.drag = null;
+  walkOn = false; controls.enabled = true; WALK.keys.clear(); WALK.drag = null; WALK.anim = null;
   camera.rotation.order = 'XYZ';
   walkCeiling().visible = false; scene.background = WALK.bg;
-  if (WALK.saved) { camera.position.copy(WALK.saved.cam); controls.target.copy(WALK.saved.target); }
+  if (WALK.saved && instant) { camera.position.copy(WALK.saved.cam); controls.target.copy(WALK.saved.target); orbitAnim = null; }   // 接著要跟隨天車／重設視角：直接回去
+  else if (WALK.saved) {                                                  // 慢慢飛回原本的俯瞰位置
+    const dir = camera.getWorldDirection(new THREE.Vector3());
+    controls.target.copy(camera.position).addScaledVector(dir, 8);
+    orbitFly(WALK.saved.cam, WALK.saved.target);
+  }
   controls.update();
   document.getElementById('btnWalk').classList.remove('on'); document.getElementById('btnWalk').textContent = '🚶 人員視角';
   document.getElementById('hint').textContent = '左鍵拖曳旋轉 · 右鍵平移 · 滾輪縮放 · 點擊天車跟隨';
@@ -91,7 +97,50 @@ function walkStep(dist, side) {                                            // �
   else if (!walkBlocked(p.x + mx, p.z)) p.x += mx;
   else if (!walkBlocked(p.x, p.z + mz)) p.z += mz;
 }
+// 俯瞰模式的鏡頭慢慢移到 cam（位置）、看向 target；滑鼠一按（自己轉視角）就停
+let orbitAnim = null;
+//   track＝要跟隨的天車：終點跟著車子一起移動（off＝鏡頭相對車子的位置）
+function orbitFly(cam, target, track, off) {
+  const c0 = camera.position.clone(), t0 = controls.target.clone();
+  orbitAnim = { t: 0, dur: Math.min(2.2, Math.max(0.8, 0.6 + c0.distanceTo(cam) / 50)), c0, t0, c1: cam.clone(), t1: target.clone(), track, off };
+}
+// 跟隨天車：從現在的方向飛到車子斜上方（水平 10 m、高 7 m，大約 35° 往下看），之後就一直跟著車
+function followFly(v) {
+  const p = v.group.getWorldPosition(new THREE.Vector3()); p.y -= 1.5;
+  let dx = camera.position.x - p.x, dz = camera.position.z - p.z, h = Math.hypot(dx, dz);
+  if (h < 0.5) { dx = 1; dz = 1; h = Math.SQRT2; }
+  const off = new THREE.Vector3(dx / h * 10, 7, dz / h * 10);
+  orbitFly(p.clone().add(off), p, v, off);
+}
+function orbitFlyTick(dt) {
+  const A = orbitAnim;
+  if (A.lastT && controls.target.distanceTo(A.lastT) > 1e-4) { orbitAnim = null; return; }   // 別的功能（看維修區、看異常位置…）改了鏡頭：讓它們優先
+  if (A.track) { A.track.group.getWorldPosition(A.t1); A.t1.y -= 1.5; A.c1.copy(A.t1).add(A.off); }   // 車子在動：終點跟著更新
+  A.t += Math.min(dt, 0.1);
+  const k = Math.min(1, A.t / A.dur), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+  camera.position.lerpVectors(A.c0, A.c1, e); controls.target.lerpVectors(A.t0, A.t1, e); A.lastT = controls.target.clone();
+  if (k >= 1) orbitAnim = null;
+}
+// 鏡頭慢慢移到指定位置和朝向（先慢、中間快、最後慢）；距離越遠時間越長（0.8～2.5 秒）
+//   從俯瞰飛下來時會穿過天花板，所以移動中先把天花板藏起來；按鍵盤或拖曳就停在當下的位置
+function walkFly(p0, yaw0, pitch0, p1, yaw1, pitch1) {
+  let dy = yaw1 - yaw0; dy = Math.atan2(Math.sin(dy), Math.cos(dy));                 // 轉最短的方向
+  WALK.anim = { t: 0, dur: Math.min(2.5, Math.max(0.8, 0.6 + p0.distanceTo(p1) / 40)), p0: p0.clone(), p1: p1.clone(), yaw0, yaw1: yaw0 + dy, pitch0, pitch1 };
+  camera.position.copy(p0); WALK.yaw = yaw0; WALK.pitch = pitch0; walkAim();
+  if (walkCeil) walkCeil.visible = false;
+}
+function walkFlyTick(dt) {
+  const A = WALK.anim; A.t += Math.min(dt, 0.1);
+  const k = Math.min(1, A.t / A.dur), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+  camera.position.lerpVectors(A.p0, A.p1, e);
+  WALK.yaw = A.yaw0 + (A.yaw1 - A.yaw0) * e; WALK.pitch = A.pitch0 + (A.pitch1 - A.pitch0) * e;
+  walkAim();
+  if (k >= 1 || camera.position.y < 10.3) walkCeiling().visible = true;                // 降到天花板下面就把天花板顯示回來
+  if (k >= 1) WALK.anim = null;
+}
+function walkStopFly() { if (!WALK.anim) return; WALK.anim = null; camera.position.y = WALK.eye; walkCeiling().visible = true; }
 function walkTick(dt) {
+  if (WALK.anim) { walkFlyTick(dt); return; }
   const k = WALK.keys, sp = (k.has('shift') ? 3.6 : 1.4) * Math.min(dt, 0.1);   // 走路 1.4 m/s、快走 3.6 m/s
   const f = (k.has('w') || k.has('arrowup') ? 1 : 0) - (k.has('s') || k.has('arrowdown') ? 1 : 0);
   const s = (k.has('d') || k.has('arrowright') ? 1 : 0) - (k.has('a') || k.has('arrowleft') ? 1 : 0);
@@ -105,12 +154,13 @@ function walkTick(dt) {
     if (!walkOn || typing(e)) return;
     const key = e.key.toLowerCase();
     if (key === 'escape') { exitWalk(); return; }
-    if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(key)) { WALK.keys.add(key); e.preventDefault(); }
+    if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(key)) { WALK.keys.add(key); e.preventDefault(); walkStopFly(); }
   });
   window.addEventListener('keyup', e => WALK.keys.delete(e.key.toLowerCase()));
   window.addEventListener('blur', () => WALK.keys.clear());               // 切到別的視窗時不要一直往前走
   const cv = renderer.domElement;
-  cv.addEventListener('pointerdown', e => { if (walkOn && e.button === 0) WALK.drag = [e.clientX, e.clientY]; });
+  cv.addEventListener('pointerdown', e => { orbitAnim = null; if (walkOn && e.button === 0) { walkStopFly(); WALK.drag = [e.clientX, e.clientY]; } });
+  cv.addEventListener('wheel', () => { orbitAnim = null; }, { passive: true });
   window.addEventListener('pointermove', e => {
     if (!walkOn || !WALK.drag) return;
     WALK.yaw -= (e.clientX - WALK.drag[0]) * 0.004; WALK.pitch = Math.max(-1.2, Math.min(1.35, WALK.pitch - (e.clientY - WALK.drag[1]) * 0.004));
@@ -119,6 +169,13 @@ function walkTick(dt) {
   window.addEventListener('pointerup', () => { WALK.drag = null; });
   cv.addEventListener('wheel', e => { if (!walkOn) return; e.preventDefault(); walkStep(e.deltaY < 0 ? 0.6 : -0.6, 0); }, { passive: false });
   document.getElementById('btnWalk').onclick = () => walkOn ? exitWalk() : enterWalk();
-  const sf = setFollow; setFollow = function (v) { if (v && walkOn) exitWalk(); return sf(v); };   // 點到天車：回俯瞰並跟隨那台車
-  const rv = document.getElementById('btnView'), rvOld = rv.onclick; rv.onclick = e => { if (walkOn) exitWalk(); rvOld(e); };
+  const sf = setFollow; setFollow = function (v) {                       // 點到天車：回俯瞰、慢慢飛到車子旁邊並跟隨
+    const prev = followed;
+    if (v && walkOn) exitWalk();
+    if (v) orbitAnim = null;
+    const r = sf(v);
+    if (v && v !== prev) followFly(v);
+    return r;
+  };
+  const rv = document.getElementById('btnView'), rvOld = rv.onclick; rv.onclick = e => { if (walkOn) exitWalk(); rvOld(e); };   // 重設視角：從人員視角也是慢慢飛回全廠
 }

@@ -48,6 +48,7 @@ function updateVisuals(t) {
     if (v.offline && !v.job && !v.fault && ledC !== C.purple) { ledC = C.white; ledK = 0.45; }   // 下線（沒有任務）：暗白色
     if (v.manual && !v.fault) { ledC = C.amber; ledK = 1.4; }                              // 手動模式：黃燈
     if (v.state === 'toMaint' || MAINT_STATES.includes(v.state)) { ledC = C.cyan; ledK = v.state === 'repair' ? 1.2 : 1.6 * pulse; }   // 維修區：青色
+    if (v.standby > simTime && !v.manual) { ledC = C.white; ledK = 1.1; }   // 剛復歸上線：先白燈待機
     if (v.fault) { ledC = C.red; ledK = 1.8 * pulse; }                // 異常：紅燈閃
     if (v.homing) { ledC = Math.sin(t * 6) > 0 ? C.red : C.green; ledK = 1.6; }   // 歸原點中：紅綠交替
     if (near) {
@@ -118,11 +119,13 @@ function loop(now) {
   if (e84Demo) e84DemoTick();
   pioVisuals(clock.elapsedTime);                                   // 機台端 E84 PIO 燈號（要在 updateVisuals 前，燈號一起寫回）
   updateVisuals(clock.elapsedTime);
+  mtlScreens(dt);                                                       // 維修區控制箱的 MTL 觸控螢幕
   alarmTick(paused ? 0 : dt * speed);
   updateLabelLod(dt);
   if (walkOn) walkTick(dt);                                             // 人員視角：自己控制鏡頭
   else {
-    if (followed) {
+    if (orbitAnim) orbitFlyTick(dt);                                    // 從人員視角回俯瞰：慢慢飛回去（walk.js）
+    if (followed && !(orbitAnim && orbitAnim.track)) {                  // 飛過去的途中由動畫負責跟車
       followed.group.getWorldPosition(tmp); tmp.y -= 1.5;
       tmp.sub(controls.target); controls.target.add(tmp); camera.position.add(tmp);
     }

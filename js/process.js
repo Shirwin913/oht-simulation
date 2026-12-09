@@ -86,8 +86,8 @@ function updateProcessUI() {
   document.getElementById('processView').onclick=()=>{
     const p=ports.find(p=>p.id===Number(sel.value)); if(!p) return; setFollow(null);
     const dx=Math.cos(p.rot), dz=-Math.sin(p.rot);
-    controls.target.set(p.x+dx*.2,1.4,p.z+dz*.2);
-    camera.position.set(p.x-dx*2.0-dz*1.7,2.15,p.z-dz*2.0+dx*1.7);
+    if(walkOn) exitWalk();
+    orbitFly(new THREE.Vector3(p.x-dx*2.0-dz*1.7,2.15,p.z-dz*2.0+dx*1.7), new THREE.Vector3(p.x+dx*.2,1.4,p.z+dz*.2));   // 慢慢飛過去（walk.js）
   };
   sel.onchange=updateProcessUI;
   // Load Port 模式：Manual 時 HO_AVBL 關掉（機台端 E84 只剩 ES、PWR 亮），派車系統不會派車過來；取放到一半切 Manual 會報 E-204
