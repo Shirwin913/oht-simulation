@@ -406,6 +406,8 @@ const VP = (() => {
   const body = new THREE.InstancedMesh(bodyGeo, vcMat({ roughness: 0.45, metalness: 0.15 }), VEH_MAX), unit = new THREE.InstancedMesh(unitGeo, MODEL.mat, VEH_MAX);
   const grip = new THREE.InstancedMesh(MODEL.far.grip, MODEL.mat, VEH_MAX), belt = new THREE.InstancedMesh(beltGeo, vcMat({ roughness: 0.6 }), VEH_MAX);
   const led = new THREE.InstancedMesh(ledGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }), VEH_MAX);
+  // three.js r128 首次寫顏色會依當下的 count 配置；先保留全車隊容量，避免 count 為 0 時配到空陣列。
+  led.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(VEH_MAX * 3), 3);
   const all = [body, unit, grip, belt, led];
   all.forEach(m => { m.frustumCulled = false; m.count = 0; scene.add(m); });
   body.castShadow = unit.castShadow = grip.castShadow = true;
