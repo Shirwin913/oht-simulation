@@ -281,6 +281,65 @@ const waferDetail = (() => {
   inMesh.count=0; inMesh.frustumCulled=false; inMesh.castShadow=false; inMesh.renderOrder=4; scene.add(inMesh);
   return {mesh, inMesh, details, solidHi, selected:[], time:-Infinity, local:new THREE.Matrix4(), world:new THREE.Matrix4(), zero:new THREE.Matrix4().makeScale(0,0,0)};
 })();
+// 換成使用者 NTB 模型裡的 FOUP 外形（模型節點 Foup_Ctrl，只有本機有模型檔時才會呼叫，見 ntb.js）
+// 模型裡外殼、底座、頂部 flange、前門框是同一個零件，這裡依位置把三角形分開：
+//   底座＋flange＋側邊握把用不透明深灰；外殼和前門框用原本的琥珀橘半透明外殼材質；門（蓋子）沿用原本的橘色門板（UP 箭頭、門鎖）
+// 模型座標（Foup_Ctrl 本地，單位同模型）：底 y=-0.0184、頂（flange 頂）y=0.0204；前門在 -z（z=-0.0178）、握把在 ±x
+function useModelFoup(gltf) {
+  let fc = null; gltf.scene.traverse(o => { if (o.name === 'Foup_Ctrl') fc = o; });
+  const body = fc && fc.getObjectByName('OHT_Finalbody');
+  if (!body || !body.geometry.index) return false;
+  gltf.scene.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(fc.matrixWorld).invert();
+  const local = o => new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
+  // 底座外框（不含握把）：前後 z -0.0177～0.0214、左右 x -0.0214～0.0222
+  const XC = 0.0004, ZC = 0.00185, Y0 = -0.0184;
+  // 擺到模擬的 FOUP 座標：模型 -z（門）轉到 +x、底座 0.70 見方（車上防墜滾輪、STB 間距都照這個尺寸）、flange 頂在 0.686（天車夾爪照這個高度）
+  const fit = new THREE.Matrix4().makeScale(0.70 / 0.0392, 0.686 / 0.0388, 0.70 / 0.0436)
+    .multiply(new THREE.Matrix4().makeRotationY(-Math.PI / 2))
+    .multiply(new THREE.Matrix4().makeTranslation(-XC, -Y0, -ZC));
+  const tri = { shell: [], base: [], flange: [] };
+  const pos = body.geometry.attributes.position, nor = body.geometry.attributes.normal, idx = body.geometry.index.array, bm = local(body);
+  const v = [0, 1, 2].map(() => new THREE.Vector3());
+  for (let t = 0; t < idx.length; t += 3) {
+    for (let j = 0; j < 3; j++) v[j].fromBufferAttribute(pos, idx[t + j]).applyMatrix4(bm);
+    const cx = (v[0].x + v[1].x + v[2].x) / 3, cy = (v[0].y + v[1].y + v[2].y) / 3, cz = (v[0].z + v[1].z + v[2].z) / 3, ymin = Math.min(v[0].y, v[1].y, v[2].y);
+    const k = cy < -0.016 ? 'base'
+      : ymin > 0.0183 && Math.abs(cx) < 0.0095 && Math.abs(cz + 0.001) < 0.0095 ? 'flange'   // 頂部夾取板＋四根小柱
+      : 'shell';                                                                              // 外殼＋前門框
+    for (let j = 0; j < 3; j++) tri[k].push(idx[t + j]);
+  }
+  const part = list => {
+    const g = new THREE.BufferGeometry(), P = new Float32Array(list.length * 3), N = new Float32Array(list.length * 3);
+    list.forEach((i, n) => { P.set([pos.getX(i), pos.getY(i), pos.getZ(i)], n * 3); N.set([nor.getX(i), nor.getY(i), nor.getZ(i)], n * 3); });
+    g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+    return g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(fit, bm));
+  };
+  const flange = part(tri.flange); flange.computeBoundingBox();
+  const fcx = (flange.boundingBox.min.x + flange.boundingBox.max.x) / 2, fcz = (flange.boundingBox.min.z + flange.boundingBox.max.z) / 2;
+  flange.translate(-fcx, 0, -fcz);                                       // 模型的 flange 偏門那側約 5 cm，移到正中間才對得到天車夾爪
+  const solid = makeBatch();
+  solid.add(part(tri.base), 0x303438, null, 0, 0, 0);                    // 底座照模型原樣（2.1 cm 厚）；Port 上的定位 pin 已縮到 1.4 cm 高，藏得進底座下面
+  solid.add(flange, 0x6e757a, null, 0, 0, 0);
+  body.traverse(o => {                                                   // 側邊握把與上面的小螺絲
+    if (o === body || !o.isMesh) return;
+    const g = o.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(fit, local(o)));
+    solid.add(g, /pCube/.test(o.name) ? 0x25292c : 0x4a4a4a, null, 0, 0, 0);
+  });
+  const shell = makeBatch(); shell.add(part(tri.shell), 0xff5708, null, 0, 0, 0);
+  const solidGeo = solid.geometry(), shellGeo = shell.geometry();
+  // 前門框：模型的框正面在 x=0.351，FOUP 對接（往機台前移 0.245 m）後會插進 Load Port 面板 2.6 cm。
+  //   面板正面在 FOUP 座標 x=0.332，把 x>0.29 這一段（前門框、底座前緣）壓薄到正面 x=0.330，對接後剛好貼著面板、留 2 mm
+  const FR0 = 0.29, FR1 = 0.330, FRM = 0.351;
+  [solidGeo, shellGeo].forEach(g => { const a = g.attributes.position;
+    for (let i = 0; i < a.count; i++) { const x = a.getX(i); if (x > FR0) a.setX(i, FR0 + (x - FR0) * (FR1 - FR0) / (FRM - FR0)); } });
+  const swap = (im, g) => { im.geometry.dispose(); im.geometry = g; };
+  swap(FB.parts[0].im, solidGeo); swap(FB.parts[4].im, shellGeo);
+  swap(waferDetail.solidHi, solidGeo); swap(waferDetail.details, new THREE.BufferGeometry());   // 原本握把上的防滑凸點、內部晶圓槽是照舊外形擺的，不用
+  FB.parts[3].local.setPosition(-.20, .662, 0);                          // 批號色標貼在模型外殼頂面
+  [2, 5, 6].forEach(i => FB.parts[i].local.elements[12] -= .016);        // 條碼、門板、門框往後 1.6 cm，門板正面（x≈0.332）跟壓薄後的前門框齊平  for (const f of FB.foups.values()) if (f.worldMatrix) setFoupMatrix(f, f.worldMatrix);
+  return true;
+}
 // FOUP 遠近分級：離鏡頭超過 FOUP_FAR[畫質] 公尺就換成簡化外形（前後留 4 m 緩衝，在交界附近才不會一直換來換去）
 const FOUP_FAR = { high: 40, mid: 28, low: 18 };
 let foupLodTime = -1e9;

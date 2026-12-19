@@ -159,6 +159,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
 <script src="js/vehicle_model.js?v=8f101f963604"></script>
 <script>
 // 載入程式：
@@ -203,7 +204,7 @@
   ];
   var dev = location.protocol === 'file:' || /[?&]dev\b/.test(location.search), t = Date.now();
   if (dev) files.forEach(function (f) { document.write('<script src="js/' + f + '?t=' + t + '"><\/script>'); });
-  else document.write('<script src="js/app.bundle.js?v=87408c1e9e35"><\/script>');
+  else document.write('<script src="js/app.bundle.js?v=75864b1fc3be"><\/script>');
 })();
 </script>
 </body>

@@ -1538,7 +1538,7 @@ const pioLeds = makeLedBank(new THREE.BoxGeometry(0.05, 0.012, 0.05));
 const pio3Leds = makeLedBank(new THREE.BoxGeometry(0.026, 0.026, 0.008));   // 機台端 PIO 正面三顆並排指示燈：電源、HO_AVBL、READY
 const G = {
   box: (w, h, d) => new THREE.BoxGeometry(w, h, d),
-  pin: new THREE.CylinderGeometry(0.03, 0.04, 0.05, 12),
+  pin: new THREE.CylinderGeometry(0.016, 0.021, 0.024, 12),   // FOUP 定位 pin：小而矮，台面上只凸出 1.4 cm，藏在 FOUP 底座下面
   lcPost: new THREE.BoxGeometry(0.035, 0.845, 0.035), lcCap: new THREE.BoxGeometry(0.05, 0.05, 0.05),   // 光閘（Light Curtain）柱
   rod: new THREE.CylinderGeometry(0.025, 0.025, 10.5 - STB_TOP, 12),
   lamp: new THREE.CylinderGeometry(0.14, 0.14, 0.22, 24),
@@ -1575,7 +1575,7 @@ const deckBank = (() => {
   const t = new THREE.Matrix4(), w = new THREE.Matrix4();
   function write(d) {
     t.makeTranslation(d.lx, 1.0, d.z); w.multiplyMatrices(d.g.matrixWorld, t); plate.setMatrixAt(d.i, w);
-    PINS.forEach(([x, z], k) => { t.makeTranslation(d.lx + x, 1.04, d.z + z); w.multiplyMatrices(d.g.matrixWorld, t); pin.setMatrixAt(d.i * 3 + k, w); });
+    PINS.forEach(([x, z], k) => { t.makeTranslation(d.lx + x, 1.022, d.z + z); w.multiplyMatrices(d.g.matrixWorld, t); pin.setMatrixAt(d.i * 3 + k, w); });
     plate.instanceMatrix.needsUpdate = true; pin.instanceMatrix.needsUpdate = true;
   }
   return { add(g, lx) {
@@ -1586,17 +1586,18 @@ const deckBank = (() => {
 })();
 const LC_Z = 0.46;                                   // 光閘在 Load Port 靠走道那一側（區域座標 z）
 // Load Port 外觀（群組 g 的區域座標，x 沿軌道、z 側向）
-function portMesh(g, lx, ledSide, pio, moving = false) {
-  staticBatch.add(G.portBase, 0x7d8894, g, lx, 0.5, 0);
-  if (moving) {
+function portMesh(g, lx, ledSide, pio, moving = false, noBody = false) {   // noBody：台體、台面、光閘柱由外部模型提供（NTB 用使用者的模型時）
+  if (!noBody) staticBatch.add(G.portBase, 0x7d8894, g, lx, 0.5, 0);
+  if (noBody) {
+  } else if (moving) {
     pendingDeck = deckBank.add(g, lx);
   } else {
     staticBatch.add(G.portPlate, 0x2a3138, g, lx, 1.0, 0);
-    [[.25,0],[-.15,.22],[-.15,-.22]].forEach(([px,pz]) => staticBatch.add(G.pin,0xc9ced4,g,lx+px,1.04,pz));
+    [[.25,0],[-.15,.22],[-.15,-.22]].forEach(([px,pz]) => staticBatch.add(G.pin,0xc9ced4,g,lx+px,1.022,pz));
   }
   // 光閘：Load Port 靠走道那一側的兩根柱子（發射器／接收器），中間有看不見的光束；有東西擋到就會讓 E84 的 HO_AVBL 掉下來
   pendingLc = [-1, 1].map(k => {
-    staticBatch.add(G.lcPost, 0x2b3036, g, lx + k * 0.42, 1.4225, LC_Z);   // 柱子從 Load Port 台面（1.0 m）一路到頂蓋，不能浮在空中 staticBatch.add(G.lcCap, 0xf59e0b, g, lx + k * 0.42, 1.87, LC_Z);
+    if (!noBody) staticBatch.add(G.lcPost, 0x2b3036, g, lx + k * 0.42, 1.4225, LC_Z);   // 柱子從 Load Port 台面（1.0 m）一路到頂蓋，不能浮在空中 staticBatch.add(G.lcCap, 0xf59e0b, g, lx + k * 0.42, 1.87, LC_Z);
     return lcLeds.add(g, lx + k * 0.42, 1.45, LC_Z + 0.022);                  // 燈條貼在柱子朝走道那一面
   });
   // E84 PIO（機台端）：通訊器盒放在機台頂部／NTB 頂框上，頂面是收發窗（燈：綠＝HO_AVBL ON 待命、紅＝OFF、青色閃＝交握中）
@@ -1607,7 +1608,8 @@ function portMesh(g, lx, ledSide, pio, moving = false) {
     const three = [-0.035, 0, 0.035].map(dy => pio3Leds.add(g, lx + PIO_X + 0.045, pio.y + 0.06 + dy, pio.z + 0.074));   // 由下往上：電源、HO、READY（直排）
     pendingPio = { led: pioLeds.add(g, lx + PIO_X - 0.03, pio.y + 0.123, pio.z), three, pos: new THREE.Vector3(lx + PIO_X - 0.03, pio.y + 0.126, pio.z).applyMatrix4(g.matrixWorld) };
   }
-  return portLeds.add(g, lx, 0.82, ledSide * 0.49);
+  // Port 狀態燈條；用使用者的 NTB 模型時移到模型那排小燈下面、幾乎貼平台體前面（前面在 z≈0.45），不要蓋住模型的燈
+  return noBody ? portLeds.add(g, lx, 0.7, 0.432) : portLeds.add(g, lx, 0.82, ledSide * 0.49);
 }
 // 在軌道 seg 的 d 處建一個群組，區域座標：x 沿行進方向、z 為天車左手邊
 function groupAt(seg, d) {
@@ -1640,36 +1642,83 @@ function makeMachine(seg, dc, name) {
   machines.push(m);
 }
 
+// NTB 外觀：本機有使用者的 NTB 模型（models_local/ntb_station.glb，不進 git，因為 repo 是公開的）就用模型，加上氣動窗門；
+//   沒有（例如 GitHub Pages）就用程式畫的版本。模型裡兩格台面中心距約 0.84 m，所以用模型時兩個 Port 在 ±0.42
+const NTB_GLB_URL = 'models_local/ntb_station.glb';
+const NTB_GLB = (() => { if (location.protocol === 'file:') return false; try { const x = new XMLHttpRequest(); x.open('HEAD', NTB_GLB_URL, false); x.send(); return x.status === 200; } catch (e) { return false; } })();
+const NTB_LX = NTB_GLB ? .42 : .95;
 // ---------- NTB：地面人員投取貨站，一區一站、每站兩個 Port ----------
 const ntbs = [], ntbZones = new Set();
 function makeNtb(seg, dc, zone) {
   const stationNo = ntbs.length + 1, name = `NTB${String(stationNo).padStart(2,'0')}`, owner = {type:'ntb', name, ports:[], zone}, g = groupAt(seg, dc);
   owner.x = g.position.x; owner.z = g.position.z;
   // NTB 直接安裝於原地板；無獨立操作台、無黃色地板或大型背板。
-  [-.95,.95].forEach((lx,i) => {
+  [-NTB_LX,NTB_LX].forEach((lx,i) => {
     const moduleId = `M${String((stationNo-1)*2+i+1).padStart(2,'0')}`;
-    const p = addPort(seg, dc+lx, 0, PORT_TOP, owner, `${name}-${moduleId}`, -1, portMesh(g,lx,1));   // NTB 不裝 E84 光通訊器（PIO）外觀
+    const p = addPort(seg, dc+lx, 0, PORT_TOP, owner, `${name}-${moduleId}`, -1, portMesh(g,lx,1,undefined,false,NTB_GLB));   // NTB 不裝 E84 光通訊器（PIO）外觀
     p.moduleId = moduleId; p.ntbDirection = i === 0 ? 'in' : 'out';
-    const tag = makeLabel(`${moduleId} ${i === 0 ? '投貨' : '取貨'}`, {scale:.55}); tag.position.set(lx,2.05,.5); g.add(tag); labels.push(tag);
+    const tag = makeLabel(`${moduleId} ${i === 0 ? '投貨' : '取貨'}`, {scale:.55}); tag.position.set(lx,2.6,.5); g.add(tag); labels.push(tag);   // 高過燈塔與玻璃罩頂
   });
-  const lb = makeLabel(name + ' 投取貨站', {scale:1.0}); lb.position.set(0,2.65,-1.1); g.add(lb); labels.push(lb);
-  // 壓克力罩由 NTB 台面與光閘柱延伸；頂部保留天車吊掛通道。
-  const acrylic = new THREE.MeshStandardMaterial({color:0xbceafa, transparent:true, opacity:.22, roughness:.18, metalness:0, depthWrite:false, side:THREE.DoubleSide});
+  const lb = makeLabel(name + ' 投取貨站', {scale:1.0}); lb.position.set(0,3.2,-1.1); g.add(lb); labels.push(lb);
   const metal = mat(0xa8b4bf, {metalness:.6, roughness:.35});
   const piece = (w,h,d,x,y,z,material=metal,parent=g) => { const mesh = new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material); mesh.position.set(x,y,z); parent.add(mesh); return mesh; };
+  if (NTB_GLB) {
+    // 使用者的模型（載入後由 ntb.js 掛到 owner.glbHolder 底下）＋氣動窗門：窗片在台體前面那一圈光幕後面，下降時收進台體
+    owner.glbHolder = new THREE.Group(); g.add(owner.glbHolder);
+    const acrylicG = new THREE.MeshStandardMaterial({color:0xbceafa, transparent:true, opacity:.25, roughness:.18, metalness:0, depthWrite:false, side:THREE.DoubleSide});
+    const doorFrame = mat(0x9aa3ab, {metalness:.6, roughness:.35});
+    owner.ports.forEach((p,i) => {
+      const lx = i ? NTB_LX : -NTB_LX;
+      const door = new THREE.Group(); door.position.set(lx,0,LC_Z-.035); g.add(door);
+      const pane = new THREE.Mesh(new THREE.BoxGeometry(.74,.86,.02), acrylicG); pane.position.set(0,1.46,0); door.add(pane);
+      [[0,1.895,.76,.035],[0,1.035,.76,.03]].forEach(([x,y,w,h]) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w,h,.035), doorFrame); b.position.set(x,y,0); door.add(b); });   // 窗框上下緣
+      [-.375,.375].forEach(x => { const b = new THREE.Mesh(new THREE.BoxGeometry(.02,.86,.03), doorFrame); b.position.set(x,1.46,0); door.add(b); });
+      p.gate = 0; p.gateAccess = false; p.gateMesh = door;
+    });
+  } else {  // 外觀：兩個 Port 合成一座米色台體（灰色鋁框），上面是一整個玻璃罩、中間一片隔板，頂部開口讓天車吊下來；
+  //   每格前緣一條燈條（窗門全開＝綠燈，可以投取貨）、台體前板一排狀態小燈，左側掛觸控操作面板（EMO＋按鍵）和三色燈塔
+  const acrylic = new THREE.MeshStandardMaterial({color:0xbceafa, transparent:true, opacity:.22, roughness:.18, metalness:0, depthWrite:false, side:THREE.DoubleSide});
+  const frameM = mat(0xb4b4b4, {metalness:.5, roughness:.4}), bodyM = mat(0xc8cc88, {roughness:.65}), frontM = mat(0xb9bd7c, {roughness:.65});
+  const HW = 1.45, HD = .485, TOP = 1.87;                        // 台體半寬、半深、玻璃罩頂框高度
+  // 台體（包住兩個 Port 底座）＋鋁框
+  piece(2*HW, 1.0, 2*HD, 0, .5, 0, bodyM);
+  [-HW, 0, HW].forEach(x => [-HD, HD].forEach(z => piece(.05, 1.0, .05, x, .5, z, frameM)));
+  [-HD, HD].forEach(z => piece(2*HW+.05, .05, .05, 0, .995, z, frameM));
+  [-HW, 0, HW].forEach(x => piece(.05, .05, 2*HD, x, .995, 0, frameM));
+  // 玻璃罩：後面一整片、兩側、中間隔板、前面兩格之間固定的一片；四角、中間立柱與頂框
+  piece(2*HW, TOP-1.0, .02, 0, (1.0+TOP)/2, -HD, acrylic);
+  [-HW, 0, HW].forEach(x => piece(.02, TOP-1.0, 2*HD, x, (1.0+TOP)/2, 0, acrylic));
+  piece(1.0, TOP-1.0, .02, 0, (1.0+TOP)/2, LC_Z, acrylic);
+  [-HW, 0, HW].forEach(x => [-HD, LC_Z].forEach(z => piece(.045, TOP-1.0, .045, x, (1.0+TOP)/2, z, frameM)));
+  [-HD, LC_Z].forEach(z => piece(2*HW+.045, .045, .045, 0, TOP, z, frameM));
+  [-HW, 0, HW].forEach(x => piece(.045, .045, HD+LC_Z, x, TOP, (LC_Z-HD)/2, frameM));
   owner.ports.forEach((p,i) => {
     const lx = i ? .95 : -.95;
-    [-.42,.42].forEach(x => { piece(.025,.845,.92,lx+x,1.4225,0,acrylic); piece(.035,.87,.035,lx+x,1.435,-LC_Z); piece(.035,.035,.94,lx+x,1.87,0); });   // 壓克力罩、立柱都從台面（1.0 m）起
-    piece(.84,.845,.025,lx,1.4225,-LC_Z,acrylic);
-    piece(.86,.035,.035,lx,1.87,-LC_Z);
     // 氣缸在台體內，窗片向下收入 NTB，並由台體前板遮住。
-    piece(.91,.98,.055,lx,.51,LC_Z+.06,mat(0x8996a3));
+    piece(.91,.98,.055,lx,.51,LC_Z+.06,frontM);
     piece(.06,.65,.06,lx+.37,.52,LC_Z-.05);
+    // 前板上一排狀態小燈（電源、在席、門位置、警告、可投、可取）
+    [0xf2f2f2, 0xf2f2f2, 0x3b82f6, 0xf59e0b, 0x22c55e, 0x22c55e].forEach((c,k) => piece(.04,.03,.01,lx-.3+k*.065,.86,LC_Z+.092,mat(c,{emissive:c,emissiveIntensity:.35})));
+    // 前緣燈條：窗門全開時亮綠燈
+    const led = piece(.78,.01,.018,lx,1.025,.4,new THREE.MeshStandardMaterial({color:0x0f3a1c, emissive:0x22ff66, emissiveIntensity:0}));
     const door = new THREE.Group(); door.position.set(lx,0,LC_Z); g.add(door);
     piece(.79,.82,.025,0,1.425,0,acrylic,door);
     piece(.81,.035,.04,0,1.84,0,metal,door);
-    p.gate = 0; p.gateAccess = false; p.gateMesh = door;
+    p.gate = 0; p.gateAccess = false; p.gateMesh = door; p.ntbLed = led;
   });
+  // 左側操作面板：掛在台體左前立柱上，朝走道；觸控螢幕、EMO、四顆按鍵，上方三色燈塔
+  const px = -HW - .3, pz = LC_Z - .05;
+  piece(.32, .05, .05, -HW - .14, 1.5, pz, frameM);                                   // 支架
+  piece(.5, .62, .12, px, 1.5, pz, bodyM);
+  piece(.34, .24, .01, px, 1.6, pz + .065, mat(0x1c3b5a, {emissive:0x1c4f86, emissiveIntensity:.6}));   // 觸控螢幕
+  const emo = new THREE.Mesh(new THREE.CylinderGeometry(.045,.045,.04,16), mat(0xd02020)); emo.rotation.x = Math.PI/2; emo.position.set(px - .15, 1.33, pz + .08); g.add(emo);
+  piece(.11, .11, .01, px - .15, 1.33, pz + .062, mat(0xf5c518));                    // EMO 黃色底牌
+  [-.02, .06, .14].forEach(x => piece(.045, .045, .02, px + x, 1.33, pz + .07, mat(0x1f2937)));   // 按鍵
+  piece(.09, .025, .01, px + .06, 1.42, pz + .062, mat(0xf2f2f2));                    // 標示牌
+  [[0x222222,.10],[0xd62828,.07],[0xf59e0b,.07],[0x22c55e,.07],[0x3b82f6,.07]].reduce((y,[c,h]) => {   // 燈塔：底座＋紅黃綠藍
+    const t = new THREE.Mesh(new THREE.CylinderGeometry(.04,.04,h,16), mat(c, c === 0x222222 ? {} : {emissive:c, emissiveIntensity:.25})); t.position.set(px + .17, y + h/2, pz); g.add(t); return y + h;
+  }, 1.81);
+  }
   // 鐵架：兩層、每層三格，放在投取貨站外側的人員區。
   owner.rack = [];
   [-1.45,1.45].forEach(x => [-3.85,-2.95].forEach(z => piece(.06,2.55,.06,x,1.275,z)));
@@ -1713,7 +1762,7 @@ function makeStb(seg, dc, name, n) {
   // 每一格：FOUP 定位用的三支 pin（跟 Load Port 一樣）＋靠軌道那一側的狀態燈
   for (let i = 0; i < n; i++) {
     const lx = (i - (n - 1) / 2) * STB_SLOT;
-    [[0.25, 0], [-0.15, 0.22], [-0.15, -0.22]].forEach(([px, pz]) => staticBatch.add(G.pin, 0xc9ced4, g, lx + px, y + 0.02, z + pz));
+    [[0.25, 0], [-0.15, 0.22], [-0.15, -0.22]].forEach(([px, pz]) => staticBatch.add(G.pin, 0xc9ced4, g, lx + px, y + 0.002, z + pz));
     addPort(seg, dc + lx, STB_OFFSET, STB_TOP, owner, `${name}-${i + 1}`, -1, stbLeds.add(g, lx, y - 0.03, z - hw - 0.02));
   }
   stbs.push(owner);
@@ -2293,6 +2342,65 @@ const waferDetail = (() => {
   inMesh.count=0; inMesh.frustumCulled=false; inMesh.castShadow=false; inMesh.renderOrder=4; scene.add(inMesh);
   return {mesh, inMesh, details, solidHi, selected:[], time:-Infinity, local:new THREE.Matrix4(), world:new THREE.Matrix4(), zero:new THREE.Matrix4().makeScale(0,0,0)};
 })();
+// 換成使用者 NTB 模型裡的 FOUP 外形（模型節點 Foup_Ctrl，只有本機有模型檔時才會呼叫，見 ntb.js）
+// 模型裡外殼、底座、頂部 flange、前門框是同一個零件，這裡依位置把三角形分開：
+//   底座＋flange＋側邊握把用不透明深灰；外殼和前門框用原本的琥珀橘半透明外殼材質；門（蓋子）沿用原本的橘色門板（UP 箭頭、門鎖）
+// 模型座標（Foup_Ctrl 本地，單位同模型）：底 y=-0.0184、頂（flange 頂）y=0.0204；前門在 -z（z=-0.0178）、握把在 ±x
+function useModelFoup(gltf) {
+  let fc = null; gltf.scene.traverse(o => { if (o.name === 'Foup_Ctrl') fc = o; });
+  const body = fc && fc.getObjectByName('OHT_Finalbody');
+  if (!body || !body.geometry.index) return false;
+  gltf.scene.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(fc.matrixWorld).invert();
+  const local = o => new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
+  // 底座外框（不含握把）：前後 z -0.0177～0.0214、左右 x -0.0214～0.0222
+  const XC = 0.0004, ZC = 0.00185, Y0 = -0.0184;
+  // 擺到模擬的 FOUP 座標：模型 -z（門）轉到 +x、底座 0.70 見方（車上防墜滾輪、STB 間距都照這個尺寸）、flange 頂在 0.686（天車夾爪照這個高度）
+  const fit = new THREE.Matrix4().makeScale(0.70 / 0.0392, 0.686 / 0.0388, 0.70 / 0.0436)
+    .multiply(new THREE.Matrix4().makeRotationY(-Math.PI / 2))
+    .multiply(new THREE.Matrix4().makeTranslation(-XC, -Y0, -ZC));
+  const tri = { shell: [], base: [], flange: [] };
+  const pos = body.geometry.attributes.position, nor = body.geometry.attributes.normal, idx = body.geometry.index.array, bm = local(body);
+  const v = [0, 1, 2].map(() => new THREE.Vector3());
+  for (let t = 0; t < idx.length; t += 3) {
+    for (let j = 0; j < 3; j++) v[j].fromBufferAttribute(pos, idx[t + j]).applyMatrix4(bm);
+    const cx = (v[0].x + v[1].x + v[2].x) / 3, cy = (v[0].y + v[1].y + v[2].y) / 3, cz = (v[0].z + v[1].z + v[2].z) / 3, ymin = Math.min(v[0].y, v[1].y, v[2].y);
+    const k = cy < -0.016 ? 'base'
+      : ymin > 0.0183 && Math.abs(cx) < 0.0095 && Math.abs(cz + 0.001) < 0.0095 ? 'flange'   // 頂部夾取板＋四根小柱
+      : 'shell';                                                                              // 外殼＋前門框
+    for (let j = 0; j < 3; j++) tri[k].push(idx[t + j]);
+  }
+  const part = list => {
+    const g = new THREE.BufferGeometry(), P = new Float32Array(list.length * 3), N = new Float32Array(list.length * 3);
+    list.forEach((i, n) => { P.set([pos.getX(i), pos.getY(i), pos.getZ(i)], n * 3); N.set([nor.getX(i), nor.getY(i), nor.getZ(i)], n * 3); });
+    g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+    return g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(fit, bm));
+  };
+  const flange = part(tri.flange); flange.computeBoundingBox();
+  const fcx = (flange.boundingBox.min.x + flange.boundingBox.max.x) / 2, fcz = (flange.boundingBox.min.z + flange.boundingBox.max.z) / 2;
+  flange.translate(-fcx, 0, -fcz);                                       // 模型的 flange 偏門那側約 5 cm，移到正中間才對得到天車夾爪
+  const solid = makeBatch();
+  solid.add(part(tri.base), 0x303438, null, 0, 0, 0);                    // 底座照模型原樣（2.1 cm 厚）；Port 上的定位 pin 已縮到 1.4 cm 高，藏得進底座下面
+  solid.add(flange, 0x6e757a, null, 0, 0, 0);
+  body.traverse(o => {                                                   // 側邊握把與上面的小螺絲
+    if (o === body || !o.isMesh) return;
+    const g = o.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(fit, local(o)));
+    solid.add(g, /pCube/.test(o.name) ? 0x25292c : 0x4a4a4a, null, 0, 0, 0);
+  });
+  const shell = makeBatch(); shell.add(part(tri.shell), 0xff5708, null, 0, 0, 0);
+  const solidGeo = solid.geometry(), shellGeo = shell.geometry();
+  // 前門框：模型的框正面在 x=0.351，FOUP 對接（往機台前移 0.245 m）後會插進 Load Port 面板 2.6 cm。
+  //   面板正面在 FOUP 座標 x=0.332，把 x>0.29 這一段（前門框、底座前緣）壓薄到正面 x=0.330，對接後剛好貼著面板、留 2 mm
+  const FR0 = 0.29, FR1 = 0.330, FRM = 0.351;
+  [solidGeo, shellGeo].forEach(g => { const a = g.attributes.position;
+    for (let i = 0; i < a.count; i++) { const x = a.getX(i); if (x > FR0) a.setX(i, FR0 + (x - FR0) * (FR1 - FR0) / (FRM - FR0)); } });
+  const swap = (im, g) => { im.geometry.dispose(); im.geometry = g; };
+  swap(FB.parts[0].im, solidGeo); swap(FB.parts[4].im, shellGeo);
+  swap(waferDetail.solidHi, solidGeo); swap(waferDetail.details, new THREE.BufferGeometry());   // 原本握把上的防滑凸點、內部晶圓槽是照舊外形擺的，不用
+  FB.parts[3].local.setPosition(-.20, .662, 0);                          // 批號色標貼在模型外殼頂面
+  [2, 5, 6].forEach(i => FB.parts[i].local.elements[12] -= .016);        // 條碼、門板、門框往後 1.6 cm，門板正面（x≈0.332）跟壓薄後的前門框齊平  for (const f of FB.foups.values()) if (f.worldMatrix) setFoupMatrix(f, f.worldMatrix);
+  return true;
+}
 // FOUP 遠近分級：離鏡頭超過 FOUP_FAR[畫質] 公尺就換成簡化外形（前後留 4 m 緩衝，在交界附近才不會一直換來換去）
 const FOUP_FAR = { high: 40, mid: 28, low: 18 };
 let foupLodTime = -1e9;
@@ -5484,9 +5592,65 @@ function ntbTick(dt) {
     const target = open ? 1 : 0;
     p.gate += Math.sign(target-p.gate) * Math.min(Math.abs(target-p.gate), dt/2);
     p.gateMesh.position.y = -p.gate * .82;
+    if (p.ntbLed) p.ntbLed.material.emissiveIntensity = p.gate >= .999 ? (p.ntbLedOn || 1.2) : 0;   // 前緣燈條：窗門全開＝綠燈
+  }
+  // 三色燈塔（用使用者模型時才有）：紅＝異常（站／區段封鎖、光幕被遮斷，閃爍）＞黃＝要人處理（窗門開著、FOUP 等人取走）＞綠＝自動運轉正常
+  const blink = Math.sin(performance.now() / 1000 * 6) > 0;
+  for (const station of ntbs) {
+    if (!station.tower) continue;
+    const ps = station.ports;
+    const red = ps.some(p => p.owner.down || p.seg.blocked || p.curtain > simTime);
+    const yellow = !red && ps.some(p => p.gate > .001 || (p.foup && p.foup.state === 'ntbOut'));
+    const lit = [red && blink, yellow, !red && !yellow];
+    station.tower.forEach((t, i) => { t.mat.color.copy(lit[i] ? t.on : t.off); t.mat.emissiveIntensity = lit[i] ? 1.6 : 0; });
+    station.towerState = red ? 'red' : yellow ? 'yellow' : 'green';
   }
 }
-const ntbDoorText = p => p.gate >= .999 ? '窗門已降下／可投取貨' : p.gate <= .001 ? '窗門升起／封閉' : '窗門升降中';
+// 使用者的 NTB 模型：只取下面那座投取貨站（不要天車、FOUP、示意的手），縮放到台面高度＝PORT_TOP、兩格台面對準兩個 Port、前面光幕對準 LC_Z
+if (NTB_GLB && THREE.GLTFLoader) new THREE.GLTFLoader().load(NTB_GLB_URL, gltf => {
+  const root = gltf.scene; root.updateMatrixWorld(true);
+  try { useModelFoup(gltf); } catch (e) { console.warn('模型 FOUP 套用失敗，沿用原本的 FOUP', e); }   // FOUP 也換成模型裡的外形（foup.js）
+  const tpl = new THREE.Group(), box = new THREE.Box3(), c = new THREE.Vector3();
+  root.traverse(o => {
+    if (!o.isMesh || /hand|oht|foup|belt|shell|gripper/i.test(o.name + ' ' + (o.parent && o.parent.name))) return;
+    box.setFromObject(o).getCenter(c);
+    if (c.y > 0.25 || c.x < -0.14 || c.x > 0.08) return;                 // 天車和吊著的 FOUP 都在上面
+    const m = o.clone();
+    // 模型材質多半設成金屬（metalness 0.7~0.8），模擬場景沒有環境反射貼圖，金屬面會幾乎全黑；改成烤漆的樣子
+    const src = o.material;
+    if (src && src.isMeshStandardMaterial && !src.transparent && src.metalness > 0.2) {
+      if (!src.userData.lit) { const lit = src.clone(); lit.metalness = 0.15; lit.roughness = Math.max(src.roughness, 0.55); src.userData.lit = lit; }
+      m.material = src.userData.lit;
+    }
+    m.matrixAutoUpdate = false; m.matrix.copy(o.matrixWorld); m.castShadow = m.receiveShadow = true; tpl.add(m);
+  });
+  // 模型座標：台面頂 y=0.113、台體底 y=0.024、兩格台面中心 x=-0.049／0.024、前面光幕 z=0.037
+  const s = PORT_TOP / (0.113 - 0.024), gx = -(-0.049 + 0.024) / 2;
+  ntbs.forEach(st => {
+    if (!st.glbHolder) return;
+    const inst = tpl.clone(); inst.scale.setScalar(s); inst.position.set(gx * s, -0.024 * s, LC_Z - 0.037 * s);
+    st.glbHolder.add(inst);
+    // 模型裡兩格台面前緣的燈條（Plane005＝左格、LightSection＝右格）：改成跟著窗門亮綠燈
+    [['Plane005', 0], ['LightSection', 1]].forEach(([n, i]) => {
+      const led = inst.children.find(m => m.name === n), p = st.ports[i];
+      if (!led || !p) return;
+      led.material = led.material.clone(); led.material.color.setHex(0x0f3a1c); led.material.emissive = new THREE.Color(0x22ff66); led.material.emissiveIntensity = 0;
+      p.ntbLed = led; p.ntbLedOn = 2;
+    });
+    // 燈塔（模型裡 polySurface4 那一支）：拿掉最下面的藍燈，紅黃綠三色接上站的狀態（ntbTick 更新）
+    const seg = n => inst.children.find(m => m.name === n);
+    // 藍燈那一段不能直接藏起來（會在綠燈和底座之間留一段懸空），改塗成燈塔本體的黑色，當作底座的一部分
+    const blue = seg('Mesh006_4');
+    if (blue) { blue.material = blue.material.clone(); blue.material.color.setHex(0x0a0a0a); blue.material.emissive = new THREE.Color(0); blue.material.emissiveIntensity = 0; blue.material.metalness = 0.2; blue.material.roughness = 0.6; }
+    st.tower = [['Mesh006_1', 0xcc3502], ['Mesh006_2', 0xccab04], ['Mesh006_3', 0x05ff13]].map(([n, c]) => {
+      const m = seg(n); if (!m) return null;
+      m.material = m.material.clone(); m.material.emissive = new THREE.Color(c);
+      return { mat: m.material, on: new THREE.Color(c), off: new THREE.Color(c).multiplyScalar(0.18) };
+    });
+    if (st.tower.some(x => !x)) st.tower = null;
+  });
+}, undefined, e => console.warn('NTB 模型載入失敗，沿用原本的樣子', e));
+const ntbDoorText =p => p.gate >= .999 ? '窗門已降下／可投取貨' : p.gate <= .001 ? '窗門升起／封閉' : '窗門升降中';
 function ntbTake(p) {
   if (p.ntbDirection !== 'out') return ntbMessage('這是投貨座；只能從取貨座取走 FOUP');
   if (ntbBusy(p)) return ntbMessage('天車已預約或正在作業，請等任務與交握結束');
@@ -5894,7 +6058,7 @@ function walkObstacles() {
   const list = [];
   const box = (seg, dc, along, n0, n1) => { const f = frameAt(seg, dc); list.push({ x: f.x, z: f.z, tx: f.tx, tz: f.tz, nx: f.nx, nz: f.nz, along, n0, n1 }); };
   machines.forEach(m => { const dc = m.ports.reduce((a, p) => a + p.d, 0) / m.ports.length; box(m.seg, dc, MACH_W / 2 + 0.1, -(MACH_F + MACH_D + 0.1), 0.5); });
-  ntbs.forEach(o => { const dc = o.ports.reduce((a, p) => a + p.d, 0) / o.ports.length; box(o.ports[0].seg, dc, 1.55, -3.95, 0.55); });
+  ntbs.forEach(o => { const dc = o.ports.reduce((a, p) => a + p.d, 0) / o.ports.length; box(o.ports[0].seg, dc, 1.95, -3.95, 0.6); });   // 含左側操作面板
   return list;
 }
 function walkBlocked(x, z, r = 0.3) {
