@@ -8,7 +8,7 @@ const STATE_TXT = {
   e84: 'E84 交握', e84end: 'E84 完成通知',
   toMaint: '前往維修區', maintLower: '捲揚機下降', repair: '地面維修中', maintRaise: '捲揚機上升',
 };
-const stateText = v => (v.pushed ? '人員推車中｜' : '') + (v.noComm ? '通訊中斷｜' : '') + (v.offline ? '下線｜' : '') + (v.state === 'e84' || v.state === 'e84end' ? e84Text(v) : v.state === 'idle' && v.parked ? '軌道上休息' : v.state === 'idle' && v.pushT > 0 ? `被 ${v.pushedBy || '後車'} 推著前進` :
+const stateText = v => (v.pushed ? '人員推車中｜' : '') + (v.noComm ? '通訊中斷｜' : '') + (v.offline ? 'AutoLocal｜' : '') + (v.operatorPause ? '操作暫停｜' : '') + (v.state === 'e84' || v.state === 'e84end' ? e84Text(v) : v.state === 'idle' && v.parked ? '軌道上休息' : v.state === 'idle' && v.pushT > 0 ? `被 ${v.pushedBy || '後車'} 推著前進` :
   (v.op && !['idle', 'toPick', 'toDrop', 'toMaint'].includes(v.state) ? (v.op === 'pick' ? '取｜' : '放｜') : '') + STATE_TXT[v.state]);
 function fmt(t) { t = Math.floor(t); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60; return [h, m, s].map(n => String(n).padStart(2, '0')).join(':'); }
 function log(msg) { if (typeof eventAdd === 'function') { const words=msg.split(/[^A-Za-z0-9_-]+/); for (const v of vehicles) if(words.includes(v.id)) eventAdd(v, /通訊|Mesh|AP/.test(msg)?'通訊':/派車|任務|搬運|放貨/.test(msg)?'命令':/E84/.test(msg)?'PIO':'操作',msg); } logs.unshift([fmt(simTime), msg]); if (logs.length > 40) logs.pop(); }
@@ -134,6 +134,7 @@ function advance(v, move) {
 }
 // 前車：沿自己前方路線找最近的天車；匯流點：另一條支線上離匯流點更近的車先走
 function leaderInfo(v, pa) {
+  v.waitCause = '';
   let cd = Infinity, lv = 0, lead = null;
   for (const u of vehicles) if (u !== v) for (const e of pa) {
     let dd = -1;
@@ -159,6 +160,7 @@ function leaderInfo(v, pa) {
     }
   }
   // 匯流鎖：拿到鎖的車先走；從另一條支線過來的車停在等待線（離匯流點 holdOf 公尺）等
+  v.waitCause = lead ? 'obstacle' : '';
   const nm = v.nextMerge;
   if (nm) {
     const L = nm.node.lock;
@@ -170,7 +172,7 @@ function leaderInfo(v, pa) {
     const mayFollow = sameBranch && (!otherWaiting || nm.dn < holdOf(nm) - 0.3 || nm.dn < L.nextMerge.dn);
     if (L && L !== v && !mayFollow) {
       const wall = nm.dn - holdOf(nm) + MIN_GAP + VLEN;             // 換算成「虛擬前車」：剛好停在等待線處
-      if (wall < cd) { cd = wall; lv = 0; lead = null; } v.yielding = true;
+      if (wall < cd) { cd = wall; lv = 0; lead = null; v.waitCause = 'reserve'; } v.yielding = true;
     }
   }
   return { gap: cd - VLEN, leadV: lv, lead };
@@ -184,7 +186,10 @@ function curveLimit(v, vTop, pa) {
 }
 
 function updateVehicle(v, dt) {
-  if (v.fault || v.manual || v.estop || v.standby > simTime) { v.v = 0; v.yielding = false; v.waitT = 0; return; }   // 異常中、手動模式：停在原地等人處理（alarms.js、hmi.js）；剛上線：白燈待機一下
+  if (v.fault || v.manual || v.estop || v.operatorPause || v.standby > simTime) { v.v = 0; v.yielding = false; v.waitCause = ''; v.waitT = 0; return; }   // 異常中、手動模式：停在原地等人處理（alarms.js、hmi.js）；剛上線：白燈待機一下
+  if (v.state === 'toMaint' && v.lifter && !mtlEntryReady(v.lifter)) {
+    v.v = 0; v.yielding = false; v.waitT = 0; v.waitCause = 'mtl'; return;
+  }
   if (v.state === 'grip' && v.op === 'pick' && v.job && v.job.foup.foreign) { raiseTransferFault(v, { tension: true, autoFail: true }); return; }   // FOUP 上有異物：夾爪頂到
   if (pendingTransferFault && pendingTransferFault.tension) { if (v.state === 'grip' && v.op === 'pick') { raiseTransferFault(v); return; } }
   else if (pendingTransferFault && (pendingTransferFault.clawUnknown ? v.state === 'release' && v.carry : v.state === 'grip' || v.state === 'release')) { raiseTransferFault(v); return; }
@@ -195,7 +200,7 @@ function updateVehicle(v, dt) {
       if (v.target && v.target.seg !== v.seg && !v.route.length) v.target = null;   // 保險：錯過休息位置就重新找
       if (v.parked) {
         if (v.pushT > 0) v.parked = false;                              // 後面有車來了：往前開讓路
-        else { v.v = 0; v.waitT = 0; v.yielding = false; return; }      // 休息中
+        else { v.v = 0; v.waitT = 0; v.yielding = false; v.waitCause = ''; return; }      // 休息中
       }
     } else v.parked = false;
     const pa = pathAhead(v, LOOK);
@@ -215,7 +220,7 @@ function updateVehicle(v, dt) {
     }
     const hg = handCheck(v, pa, dt);                                   // 山形上下手：分岔點前還沒換好手就停在分岔點前
     if (v.fault) return;
-    if (hg < gap) { gap = hg; leadV = 0; }
+    if (hg < gap) { gap = hg; leadV = 0; v.waitCause = 'hand'; }
     const vTop = v.pushed ? PUSH_V : st === 'idle' ? VMAX * 0.7 : VMAX;          // 推車：人員慢慢推
     let lim = curveLimit(v, vTop, pa);
     if (gap < Infinity) { const free = gap - MIN_GAP; lim = Math.min(lim, free > 0 ? Math.sqrt(leadV * leadV + 2 * A * free) : 0); }
@@ -519,7 +524,7 @@ function dispatch() {
     }
   }
   // 2. 派車：每筆任務派給沿軌道最近的閒置天車（先建立的任務先派）
-  const idle = vehicles.filter(v => v.state === 'idle' && !v.maintReq && !v.fault && !v.offline && !v.manual && !(v.standby > simTime) && commOk(v));   // 通訊中斷的車收不到指令   // 下線的車不派任務   // 排隊等維修的車不派任務
+  const idle = vehicles.filter(vehicleDispatchReady);
   const order = jobs.filter(j => !j.vehicle).sort((a, b) => b.pri - a.pri || a.created - b.created);   // 特急 → 急件 → 一般，同級先來先派
   if (DISPATCH_MODE === 'auto') return autoAssign(idle, order);
   for (const job of order) {

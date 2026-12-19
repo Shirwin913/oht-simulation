@@ -25,8 +25,8 @@ function updateUI() {
   $('vehList').innerHTML = vehicles.map(v => {
     const route = v.job ? `${v.job.from.name} → ${v.job.to.name}` : '';
     const pr = v.job && v.job.pri ? `<span class="pri${v.job.pri}">【${PRI_NAME[v.job.pri]}】</span>` : '';
-    return `<tr class="v${v === followed ? ' sel' : ''}" data-id="${v.id}"><td><i class="dot" style="background:${v.color}"></i>${v.id}</td>` +
-      `<td>${stateText(v)}</td><td class="route" title="${route}">${pr}${route}</td><td style="text-align:right">${v.v.toFixed(1)}</td></tr>`;
+    return `<tr class="v${v === followed ? ' sel' : ''}" data-id="${v.id}"><td><i class="dot" style="background:${vehicleMapColor(v)}"></i>${v.id}</td>` +
+      `<td>${vehicleMode(v)} · ${vehicleDiagnosis(v).title}<br>${stateText(v)}</td><td class="route" title="${route}">${pr}${route}</td><td style="text-align:right">${v.v.toFixed(1)}</td></tr>`;
   }).join('');
   renderAlarms();
   $('alarmCount').textContent = alarms.length; $('alarmBadge').textContent = alarms.length || ''; $('alarmBadge').className = alarms.length ? 'on' : '';
@@ -56,7 +56,7 @@ function updateUI() {
   if (followed) {
     const f = followed, inMaint = f.maintReq || f.state === 'toMaint' || MAINT_STATES.includes(f.state);
     $('followState').textContent = ' · ' + stateText(f) + (f.carry ? ' · ' + f.carry.id : '') + (f.maintReq && f.state !== 'toMaint' ? ' · 排隊等保養' : '');
-    $('btnOnline').textContent = f.offline ? '切上線' : '切下線';
+    $('btnOnline').textContent = f.offline ? '切 AutoRemote' : '切 AutoLocal';
     $('btnOnline').className = f.offline ? 'off' : '';
     $('btnOnline').disabled = !!(f.offline && inMaint);
     $('btnVehPm').disabled = !f.offline || !!inMaint;

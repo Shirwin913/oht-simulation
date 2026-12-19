@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>跨樓層 Lifter 3D 示意</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#11161c;color:#e6e9ec;font-family:"Microsoft JhengHei","Noto Sans TC",sans-serif}
+#c{display:block;width:100%;height:100%}
+#panel{position:absolute;left:12px;bottom:12px;width:min(560px,calc(100% - 24px));background:rgba(17,22,28,.88);border:1px solid #2c3640;border-radius:10px;padding:12px 14px;box-sizing:border-box}
+#top{position:absolute;left:12px;top:12px;display:flex;gap:6px;flex-wrap:wrap}
+button{background:#1d252e;color:#e6e9ec;border:1px solid #3a4652;border-radius:6px;padding:5px 10px;font:inherit;font-size:13px;cursor:pointer}
+button:hover{background:#26303b}
+button.on{background:#2f5d8a;border-color:#4b87c2}
+.row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#txt{font-size:15px;line-height:1.55;margin:8px 0 10px;min-height:46px}
+.tag{font-size:12px;padding:2px 8px;border-radius:5px;margin-right:6px}
+.tag.o{background:#4a3a12;color:#f5c66a}.tag.m{background:#1f3d1a;color:#9fd77a}
+.sub{font-size:12px;color:#8a96a3;margin:6px 0 4px}
+.sig{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:#aab4be}
+.sig span{display:inline-flex;align-items:center;gap:4px}
+.dot{width:10px;height:10px;border-radius:50%;border:1px solid #56616c;display:inline-block}
+.dot.on{background:#7bd23a;border-color:#a6f06a;box-shadow:0 0 6px #7bd23a}
+#no{margin-left:auto;font-size:12px;color:#8a96a3}
+#hint{position:absolute;right:12px;top:12px;font-size:12px;color:#8a96a3;text-align:right;line-height:1.6}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="top">
+  <button id="vAll" class="on">全景</button>
+  <button id="vFollow">跟著 FOUP</button>
+  <button id="vSide">側面</button>
+  <button id="vTop">俯視</button>
+</div>
+<div id="hint">左鍵拖曳旋轉・右鍵平移・滾輪縮放<br>手冊沒寫的部分是推測</div>
+<div id="panel">
+  <div class="row">
+    <button id="bPlay">暫停</button>
+    <button id="bPrev">上一步</button>
+    <button id="bNext">下一步</button>
+    <button id="bReset">重來</button>
+    <span style="font-size:13px;color:#8a96a3;margin-left:6px">速度</span>
+    <input id="spd" type="range" min="0.5" max="3" step="0.5" value="1" style="width:90px">
+    <span id="spdO" style="font-size:13px">1x</span>
+    <span id="no"></span>
+  </div>
+  <div id="txt"></div>
+  <div class="sub">E84（天車 ⇄ Port）</div>
+  <div class="sig" id="sE"></div>
+  <div class="sub">I/L（Lifter ⇄ 輸送帶）</div>
+  <div class="sig" id="sI"></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<!-- 天車、FOUP 直接用主模擬的模型 -->
+<script src="js/vehicle_model.js"></script>
+<script src="js/travel_mechanism.js"></script>
+<!-- 直接雙擊開檔（file://）時用的打包原始碼；用 http 開時不會用到 -->
+<script src="js/lifter_models_src.js"></script>
+<script>document.write('<script src="js/lifter_models.js' + (location.protocol === 'file:' ? '' : '?t=' + Date.now()) + '"><\/script>');</script>
+<script>
+(function () {
+  var fail = function (msg) { console.error(msg); document.getElementById('txt').textContent = '模型載入失敗：' + msg; };
+  if (!window.THREE) return fail('three.js 沒載入（需要網路連線）');
+  if (!window.LifterModels) return fail('js/lifter_models.js 沒載入');
+  LifterModels.ready.then(function () {
+    var s = document.createElement('script'); s.src = 'js/lifter3d.js?t=' + Date.now(); document.body.appendChild(s);
+  }).catch(function (e) { fail(e.message); });
+})();
+</script>
+</body>
+</html>

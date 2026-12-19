@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>OHT 天車 3D 模擬</title>
-<link rel="stylesheet" href="css/style.css?v=88adaafc12f8">
+<link rel="stylesheet" href="css/style.css?v=d3d761eeb339">
 </head>
 <body>
 <div id="app"></div>
@@ -106,7 +106,7 @@
         <label><input type="checkbox" id="bCombo2" checked>Mesh＋中央派車</label><label><input type="checkbox" id="bCombo3" checked>Mesh＋自主接任務</label></div>
       <div class="alarmBtns three"><button id="bStart" class="ok">開始比較</button><button id="bCancel">取消</button><button id="bShow">看上次結果</button></div>
       <div id="bProg" class="mut"></div></div>
-    <div class="card maintBox"><div class="ch">🔧 車輛維修區（捲揚機 × 2）</div><div id="maintInfo" class="mut">空閒</div>
+    <div class="card maintBox"><div class="ch">🔧 車輛維修區（捲揚機 × 2）</div><div id="maintInfo" class="mut">空閒</div><button id="btnMtlAdmin" style="width:100%;margin:6px 0">OHTC 電腦端・MTL 管理</button>
       <div class="alarmBtns three"><button id="btnPm">天車送保養</button><button id="btnMaintView">看維修區 1</button><button id="btnMaintView2">看維修區 2</button></div>
       <div class="alarmBtns" style="grid-template-columns:1fr 1fr;margin-top:6px"><button id="btnMtlWalk1">🚶 人員視角：維修區 1 控制箱</button><button id="btnMtlWalk2">🚶 人員視角：維修區 2 控制箱</button></div></div>
   </div>
@@ -123,6 +123,8 @@
     <div class="sec">天車狀態燈（前後燈帶）</div>
     <div class="legend">
       <span><i class="dot" style="background:#e5e7eb"></i>待機（沒任務、停著）</span>
+      <span><i class="dot" style="background:#e5e7eb;animation:hblink .5s infinite"></i>路權／換手等待（白閃）</span>
+      <span><i class="dot" style="background:#a855f7"></i>操作暫停（紫恆亮）</span>
       <span><i class="dot" style="background:#22c55e"></i>有任務／行駛中</span>
       <span><i class="dot" style="background:#22c55e;animation:hblink .5s infinite"></i>取放貨中（閃）</span>
       <span><i class="dot" style="background:#a855f7;animation:hblink .5s infinite"></i>前方有東西停車（閃）</span>
@@ -130,6 +132,7 @@
       <span><i class="dot" style="background:#22d3ee"></i>維修區</span>
       <span><i class="dot" style="background:#ef4444;animation:hblink .5s infinite"></i>異常（閃）</span>
     </div>
+    <p class="mut">車輛清單圓點：綠 AutoRemote、藍 AutoLocal、橙 Manual、黑通訊中斷。清單模式色與車載燈帶分開判讀；手動、維修、歸原點燈為模擬補充提示。</p>
     <div class="sec">Port 燈號</div>
     <div class="legend">
       <span><i class="dot" style="background:#22c55e"></i>加工中</span>
@@ -181,12 +184,14 @@
   'alarms.js',
   'maintenance.js',
   'comm.js',
+  'vehicle_status.js',
   'hmi.js',
   'hmi_detail.js',
   'ntb.js',
   'ui.js',
   'walk.js',
   'mtl.js',
+  'mtl_admin.js',
   'tour.js',
   'bench.js',
   'handdemo.js',
@@ -198,7 +203,7 @@
   ];
   var dev = location.protocol === 'file:' || /[?&]dev\b/.test(location.search), t = Date.now();
   if (dev) files.forEach(function (f) { document.write('<script src="js/' + f + '?t=' + t + '"><\/script>'); });
-  else document.write('<script src="js/app.bundle.js?v=e08049406d43"><\/script>');
+  else document.write('<script src="js/app.bundle.js?v=87408c1e9e35"><\/script>');
 })();
 </script>
 </body>

@@ -2902,7 +2902,7 @@ const STATE_TXT = {
   e84: 'E84 交握', e84end: 'E84 完成通知',
   toMaint: '前往維修區', maintLower: '捲揚機下降', repair: '地面維修中', maintRaise: '捲揚機上升',
 };
-const stateText = v => (v.pushed ? '人員推車中｜' : '') + (v.noComm ? '通訊中斷｜' : '') + (v.offline ? '下線｜' : '') + (v.state === 'e84' || v.state === 'e84end' ? e84Text(v) : v.state === 'idle' && v.parked ? '軌道上休息' : v.state === 'idle' && v.pushT > 0 ? `被 ${v.pushedBy || '後車'} 推著前進` :
+const stateText = v => (v.pushed ? '人員推車中｜' : '') + (v.noComm ? '通訊中斷｜' : '') + (v.offline ? 'AutoLocal｜' : '') + (v.operatorPause ? '操作暫停｜' : '') + (v.state === 'e84' || v.state === 'e84end' ? e84Text(v) : v.state === 'idle' && v.parked ? '軌道上休息' : v.state === 'idle' && v.pushT > 0 ? `被 ${v.pushedBy || '後車'} 推著前進` :
   (v.op && !['idle', 'toPick', 'toDrop', 'toMaint'].includes(v.state) ? (v.op === 'pick' ? '取｜' : '放｜') : '') + STATE_TXT[v.state]);
 function fmt(t) { t = Math.floor(t); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60; return [h, m, s].map(n => String(n).padStart(2, '0')).join(':'); }
 function log(msg) { if (typeof eventAdd === 'function') { const words=msg.split(/[^A-Za-z0-9_-]+/); for (const v of vehicles) if(words.includes(v.id)) eventAdd(v, /通訊|Mesh|AP/.test(msg)?'通訊':/派車|任務|搬運|放貨/.test(msg)?'命令':/E84/.test(msg)?'PIO':'操作',msg); } logs.unshift([fmt(simTime), msg]); if (logs.length > 40) logs.pop(); }
@@ -3028,6 +3028,7 @@ function advance(v, move) {
 }
 // 前車：沿自己前方路線找最近的天車；匯流點：另一條支線上離匯流點更近的車先走
 function leaderInfo(v, pa) {
+  v.waitCause = '';
   let cd = Infinity, lv = 0, lead = null;
   for (const u of vehicles) if (u !== v) for (const e of pa) {
     let dd = -1;
@@ -3053,6 +3054,7 @@ function leaderInfo(v, pa) {
     }
   }
   // 匯流鎖：拿到鎖的車先走；從另一條支線過來的車停在等待線（離匯流點 holdOf 公尺）等
+  v.waitCause = lead ? 'obstacle' : '';
   const nm = v.nextMerge;
   if (nm) {
     const L = nm.node.lock;
@@ -3064,7 +3066,7 @@ function leaderInfo(v, pa) {
     const mayFollow = sameBranch && (!otherWaiting || nm.dn < holdOf(nm) - 0.3 || nm.dn < L.nextMerge.dn);
     if (L && L !== v && !mayFollow) {
       const wall = nm.dn - holdOf(nm) + MIN_GAP + VLEN;             // 換算成「虛擬前車」：剛好停在等待線處
-      if (wall < cd) { cd = wall; lv = 0; lead = null; } v.yielding = true;
+      if (wall < cd) { cd = wall; lv = 0; lead = null; v.waitCause = 'reserve'; } v.yielding = true;
     }
   }
   return { gap: cd - VLEN, leadV: lv, lead };
@@ -3078,7 +3080,10 @@ function curveLimit(v, vTop, pa) {
 }
 
 function updateVehicle(v, dt) {
-  if (v.fault || v.manual || v.estop || v.standby > simTime) { v.v = 0; v.yielding = false; v.waitT = 0; return; }   // 異常中、手動模式：停在原地等人處理（alarms.js、hmi.js）；剛上線：白燈待機一下
+  if (v.fault || v.manual || v.estop || v.operatorPause || v.standby > simTime) { v.v = 0; v.yielding = false; v.waitCause = ''; v.waitT = 0; return; }   // 異常中、手動模式：停在原地等人處理（alarms.js、hmi.js）；剛上線：白燈待機一下
+  if (v.state === 'toMaint' && v.lifter && !mtlEntryReady(v.lifter)) {
+    v.v = 0; v.yielding = false; v.waitT = 0; v.waitCause = 'mtl'; return;
+  }
   if (v.state === 'grip' && v.op === 'pick' && v.job && v.job.foup.foreign) { raiseTransferFault(v, { tension: true, autoFail: true }); return; }   // FOUP 上有異物：夾爪頂到
   if (pendingTransferFault && pendingTransferFault.tension) { if (v.state === 'grip' && v.op === 'pick') { raiseTransferFault(v); return; } }
   else if (pendingTransferFault && (pendingTransferFault.clawUnknown ? v.state === 'release' && v.carry : v.state === 'grip' || v.state === 'release')) { raiseTransferFault(v); return; }
@@ -3089,7 +3094,7 @@ function updateVehicle(v, dt) {
       if (v.target && v.target.seg !== v.seg && !v.route.length) v.target = null;   // 保險：錯過休息位置就重新找
       if (v.parked) {
         if (v.pushT > 0) v.parked = false;                              // 後面有車來了：往前開讓路
-        else { v.v = 0; v.waitT = 0; v.yielding = false; return; }      // 休息中
+        else { v.v = 0; v.waitT = 0; v.yielding = false; v.waitCause = ''; return; }      // 休息中
       }
     } else v.parked = false;
     const pa = pathAhead(v, LOOK);
@@ -3109,7 +3114,7 @@ function updateVehicle(v, dt) {
     }
     const hg = handCheck(v, pa, dt);                                   // 山形上下手：分岔點前還沒換好手就停在分岔點前
     if (v.fault) return;
-    if (hg < gap) { gap = hg; leadV = 0; }
+    if (hg < gap) { gap = hg; leadV = 0; v.waitCause = 'hand'; }
     const vTop = v.pushed ? PUSH_V : st === 'idle' ? VMAX * 0.7 : VMAX;          // 推車：人員慢慢推
     let lim = curveLimit(v, vTop, pa);
     if (gap < Infinity) { const free = gap - MIN_GAP; lim = Math.min(lim, free > 0 ? Math.sqrt(leadV * leadV + 2 * A * free) : 0); }
@@ -3413,7 +3418,7 @@ function dispatch() {
     }
   }
   // 2. 派車：每筆任務派給沿軌道最近的閒置天車（先建立的任務先派）
-  const idle = vehicles.filter(v => v.state === 'idle' && !v.maintReq && !v.fault && !v.offline && !v.manual && !(v.standby > simTime) && commOk(v));   // 通訊中斷的車收不到指令   // 下線的車不派任務   // 排隊等維修的車不派任務
+  const idle = vehicles.filter(vehicleDispatchReady);
   const order = jobs.filter(j => !j.vehicle).sort((a, b) => b.pri - a.pri || a.created - b.created);   // 特急 → 急件 → 一般，同級先來先派
   if (DISPATCH_MODE === 'auto') return autoAssign(idle, order);
   for (const job of order) {
@@ -4035,11 +4040,12 @@ function requestMaint(v, why) {
 // 切上線／下線：下線的車不再接新任務；手上的任務會做完，之後在線上慢慢巡航（不停在軌道上擋路）
 function setOffline(v, off) {
   if (!v || !!v.offline === off) return;
+  if (!off && !commOk(v)) { log(`${v.id} 通訊中斷，不能切 AutoRemote`); return; }
   v.offline = off;
-  if (off) log(`⏸ ${v.id} 切下線${v.job ? '（手上的任務做完後就不再接新任務）' : '，不再接新任務'}`);
+  if (off) log(`⏸ ${v.id} 切 AutoLocal（本地，不接新派送）${v.job ? '（手上的任務做完後就不再接新任務）' : '，不再接新任務'}`);
   else {
     if (v.maintReq || v.state === 'toMaint' || MAINT_STATES.includes(v.state)) { v.offline = true; log(`${v.id} 還在保養流程中，不能切上線`); return; }
-    log(`▶ ${v.id} 切上線，開始接任務`);
+    log(`▶ ${v.id} 切 AutoRemote（遠端）；依派送資格接任務`);
   }
 }
 // 對單台下線的車下「保養」指令
@@ -4395,6 +4401,48 @@ function updateCommVisuals(t) {
 
 ;
 
+// ===== vehicle_status.js =====
+// 車輛模式、通訊、派送資格分開判讀；燈帶與診斷使用同一份狀態。
+function vehicleMode(v) { return v.manual ? 'Manual' : v.offline ? 'AutoLocal' : 'AutoRemote'; }
+function vehicleDispatchReady(v) {
+  return v.state === 'idle' && !v.job && !v.carry && !v.maintReq && !v.fault && !v.estop && !v.manual && !v.offline &&
+    v.installed !== false && !v.operatorPause && !(v.standby > simTime) && commOk(v);
+}
+function vehicleMapColor(v) { return !commOk(v) ? '#111827' : v.manual ? '#f59e0b' : v.offline ? '#3b82f6' : '#22c55e'; }
+function vehicleDiagnosis(v) {
+  const result = (kind, title, lamp, flash, steps) => ({ kind, title, lamp, flash, steps });
+  if (v.estop) return result('estop', '緊急停止', 'red', true, ['確認急停原因與現場狀況，排除後解除急停。', '依異常排除步驟清除警報、確認各軸並復歸。']);
+  if (v.homing) return result('homing', '歸原點中', 'redgreen', true, ['等待原點校正完成；中斷時檢查訊息列。']);
+  if (v.fault) return result('fault', '異常停止／復歸中', 'red', true, ['查看異常代碼與下方排除步驟。', '警報清除不代表故障原因已排除，依步驟完成復歸。']);
+  if (v.manual) return result('manual', '手動模式', 'amber', false, ['此模式不接收自動搬送命令。', '檢查貨物、各軸與原點狀態後，再切自動／遠端。']);
+  if (v.operatorPause) return result('pause', '操作暫停', 'purple', false, ['確認前方通行、人員與設備狀況。', '確認可恢復後按「解除操作暫停」；其他警報及路權互鎖仍有效。']);
+  if (!commOk(v)) return result('communication', '通訊中斷', 'white', false, ['查看連線 AP／Mesh 與通訊紀錄；AutoLocal 不代表斷線。', '通訊中斷不接新任務；車載燈帶仍依本地動作顯示，不能只憑燈號判定連線。']);
+  if (v.state === 'toMaint' && v.lifter && !mtlEntryReady(v.lifter)) return result('mtl', '等待 MTL 進車互鎖', 'white', true, [mtlEntryReason(v.lifter), '到 MTL 管理視窗確認連線、上定位、ALN、HID 及擋車器，恢復後繼續進車。']);
+  if (v.state === 'toMaint' || MAINT_STATES.includes(v.state)) return result('maintenance', '維修流程中', 'cyan', false, ['查看 MTL 台面、模式及交握狀態。']);
+  if (v.standby > simTime) return result('standby', '剛上線，待機中', 'white', false, ['等待上線待機時間結束。']);
+  if (v.v < 0.05 && v.waitCause === 'hand') return result('hand', '等待換手完成', 'white', true, ['確認前後手位置與分岔路線。', '換手未完成時等待導軌入口互鎖，不強制放行。']);
+  if (v.v < 0.05 && v.waitCause === 'reserve') return result('reserve', '路權等待中', 'white', true, ['查看前方匯流路權及占用車。', '等待持有路權的車通過；持續不動時先查連線與前方障礙。']);
+  if (v.v < 0.05 && v.waitCause === 'obstacle' && v.gapAhead < 1.5) return result('obstacle', '前方障礙／跟車等待', 'purple', true, ['查看前車、間距與前方障礙。', '排除障礙後由正常防撞流程恢復，不以路權放行取代障礙排除。']);
+  if (TRANSFERRING.includes(v.state)) return result('transfer', '取放貨中', 'green', true, ['查看 E84 交握、捲揚與夾爪步驟；等待與停車不一定是故障。']);
+  if (v.v >= 0.05) return result('moving', '走行中', 'green', false, ['車輛正在走行。']);
+  if (!v.job && !v.carry) return result('idle', '無搬送命令，待命中', 'white', false, ['停在休息點是正常待命。', '要接新任務需 AutoRemote、通訊正常、允許派送且無警報。']);
+  return result('stopped', '有命令，停車待確認', 'green', false, ['查看目前步驟、目的地及 E84 狀態。', '先確認命令、通訊與路權，不直接強制結束命令。']);
+}
+function vehicleLamp(v, t) {
+  let d = vehicleDiagnosis(v);
+  // 斷線是監控狀態，不能把車載燈帶改成「斷線黑燈」。保留本地運行資訊。
+  if (d.kind === 'communication') d = vehicleDiagnosis(Object.assign({}, v, { ap: {}, noComm: false }));
+  const color = d.lamp === 'redgreen' ? (Math.sin(t * 6) > 0 ? 'red' : 'green') : d.lamp;
+  return { color, intensity: d.flash && d.lamp !== 'redgreen' ? (Math.sin(t * 9) > 0 ? 1.8 : 0.12) : 1.4 };
+}
+function vehicleStatusPanel(v) {
+  const d = vehicleDiagnosis(v), mode = vehicleMode(v), ready = vehicleDispatchReady(v);
+  const reg = v.installed === false ? '移除（禁止新派送）' : '安裝（允許派送）';
+  return `<div class="hbox"><h5>車輛狀態與默停判讀</h5><p>模式：<b>${mode}</b> · 通訊：<b>${commOk(v) ? '正常' : '中斷'}</b><br>派送登錄：${reg}<br>新任務：${ready ? '可接收' : '目前不可接收'} · 命令：${v.job ? 'Commanding' : 'NoCommand'}<br>目前判讀：<b>${d.title}</b></p><ol>${d.steps.map(s => `<li>${s}</li>`).join('')}</ol><p class="mut">白恆亮＝待命；白閃＝路權／換手等待；紫恆亮＝操作暫停；紫閃＝前方障礙。黃、青、紅綠交替為本模擬補充的手動、維修、歸原點提示。</p></div>`;
+}
+
+;
+
 // ===== hmi.js =====
 // hmi.js — 天車操作介面（教學版）：現場人員用來看天車狀態、切手動、操作各軸、清除警報、復歸
 //
@@ -4675,6 +4723,7 @@ function holdBlock(v, ax, dir) {                                         // 回�
     if (v.guard > 0.01 && v.carry) return '有貨時防墜要先「伸出」才能走行';
     if (v.lifter && MAINT_STATES.includes(v.state)) {                    // 停在維修區 MTL 台面上：台面要接回軌道才能開走（mtl.js）
       const L = v.lifter, M = L.mtl;
+      if (mtlFrozen(M)) return 'MTL 通訊中斷／停止／急停中，不能走行';
       if (L.rail > 0.0005 || M.mv) return 'MTL 台面不在上定位，不能走行';
       if (M.hid !== 'out') return 'MTL 的 HID 取電器縮回，天車沒有電不能走行';
       if (M.aln !== 'clamp' || M.stp !== 'in') return 'MTL 的 ALN 沒夾緊／STP(B) 擋著，不能走行';
@@ -4852,6 +4901,16 @@ function hmiAct(act) {
   }
   const a = vAlarm(v), [kind, axis] = act.split(':');
   switch (kind) {
+    case 'opPause':
+      if (!commOk(v)) return hmiMsg('通訊中斷，無法送出操作暫停命令');
+      if (v.manual || v.homing) return hmiMsg('手動／歸原點中請使用手動停止或急停');
+      v.operatorPause = true; v.v = 0; log(`⏸ ${v.id} 操作暫停`); return hmiMsg('操作暫停，命令保留；確認現場狀況後再解除');
+    case 'opContinue':
+      if (!commOk(v)) return hmiMsg('通訊中斷，無法送出解除暫停命令');
+      if (v.estop || v.fault || v.manual) return hmiMsg('先完成急停／異常排除並切回自動');
+      v.operatorPause = false; log(`▶ ${v.id} 解除操作暫停`); return hmiMsg('已解除操作暫停，防撞與路權互鎖仍有效');
+    case 'install': v.installed = true; return hmiMsg('已安裝登錄；仍需 AutoRemote、連線與互鎖正常才能接任務');
+    case 'remove': v.installed = false; return hmiMsg('已移除派送登錄；不接新任務，既有任務繼續完成');
     case 'manual':
       if (v.manual) return hmiMsg('已經是手動模式');
       if (v.v > 0.05 && !v.fault) return hmiMsg('天車行駛中不能切手動，請等它停下來（或先按急停）');
@@ -4944,9 +5003,10 @@ function hmiAct(act) {
     }
     case 'stop': if (v.man || v.homing) { v.man = {}; if (v.homing) { v.homing = null; log(`🛠 ${v.id} 歸原點中斷`); } hmiMsg('停止：所有手動動作停止'); } return;
     case 'find': setFollow(v); return hmiMsg(`尋車：鏡頭跟隨 ${v.id}`);
-    case 'online': {                                                       // 切上線：手動或有異常時，先檢查條件切回自動，再上線
+    case 'online': {
+      if (!commOk(v)) return hmiMsg('通訊中斷，請先確認連線；切遠端不會修復通訊');                                                       // 切上線：手動或有異常時，先檢查條件切回自動，再上線
       if (v.manual || a) { hmiAuto(v, a); if (v.manual || vAlarm(v)) return; }
-      setOffline(v, false); hmiMsg('已切上線：天車恢復自動、重新接任務 ✔'); return;
+      setOffline(v, false); if (v.offline) return hmiMsg('維修流程尚未完成，不能切 AutoRemote'); hmiMsg(v.installed === false ? 'AutoRemote：目前移除登錄，仍不接新任務' : '已切 AutoRemote；派送仍受暫停、警報與待機狀態限制'); return;
     }
     case 'cargo': return hmiCargo(v, a, axis);
     case 'drop': {                                                       // 清貨放到機台上：人員操作 側移對準 Port／捲揚下降到放貨位置
@@ -5048,8 +5108,8 @@ function hmiData(v) {
   const p = v.group.position, a = vAlarm(v), j = v.job;
   return {
     a, code: a && !a.codeCleared ? a.info.code : '0',
-    status: v.estop ? '緊急停止' : a && a.autoRec ? '自動復歸中' : a && !a.codeCleared ? '異常停止' : a ? '手動復歸中' : v.homing ? '歸原點中' : v.manual ? '手動模式' : v.standby > simTime ? '自動待機（剛上線）' : v.state === 'idle' ? (v.parked ? '自動待機' : '自動巡航') : TRANSFERRING.includes(v.state) ? '自動取放中' : '自動運行',
-    cmd: j ? `T${String(j.id).padStart(6, '0')}` : '—', step: stateText(v), mode: v.manual ? 'Manual 模式' : 'Auto 模式',
+    status: vehicleDiagnosis(v).title,
+    cmd: j ? `T${String(j.id).padStart(6, '0')}` : '—', step: stateText(v), mode: vehicleMode(v),
     from: j ? j.from.name : '—', to: j ? j.to.name : '—', moveTo: v.target ? `${10000 + v.target.seg.to.id}` : '—', lot: j ? j.foup.id : '—',
     run: v.v > 0.02 ? 'moving' : 'stop', addr: 10000 + v.seg.to.id, sect: 1000 + v.seg.id, dist: Math.round(v.d * 1000),
     claw: v.claw > 0.99 ? (v.carry ? '閉極限（有貨）' : '閉極限') : v.claw < 0.01 ? '開極限' : a && a.clawUnknown && !(v.man && v.man.claw !== undefined) && !v.homing ? '狀態不明' : '動作中', carry: v.carry ? v.carry.id : 'none',
@@ -5130,7 +5190,7 @@ function renderHmi() {
       <h5>天車回傳狀態</h5>${fld('走行狀態', d.run, 'w')}${fld('Address', d.addr)}${fld('Section', d.sect)}${fld('Distance', d.dist)}${fld('夾爪狀態', d.claw, 'w')}${fld('山形上下手', v.handSw ? '換手中' : `前${handName(v.hf)}／後${handName(v.hr)}`, 'w')}${fld('前車／後車', (([fc, rc]) => `${fc ? '入彎' : '直線'}／${rc ? '入彎' : '直線'}`)(bogieInCurve(v)), 'w')}${fld('實際貨物 ID', d.carry)}${e84Panel(v)}</div>
       <div class="hpic">${vehicleSvg(d, v)}</div>
       <div class="hcol"><button class="estop ${v.estop ? 'on' : ''}" data-a="estop"><span>${v.estop ? '解除急停' : 'EMERGENCY STOP'}</span></button>
-      <div class="hbox"><h5>天車實際運行資訊</h5>${fld('軟體版本', '教學版 1.0')}${fld('Barcode', d.barcode)}${fld('Encoder', d.enc)}${fld('X 座標', d.x)}${fld('Y 座標', d.y)}${fld('Section ID', d.sect)}${fld('Address ID', d.addr)}${fld(COMM_MODE === 'mesh' ? 'Mesh 連線' : '連線 AP', v.ap ? (COMM_MODE === 'mesh' ? `${v.ap.id}（${v.meshHops} 跳、${Math.round(v.meshLat || 0)} ms）` : v.ap.id) : '—')}</div></div></div>`;
+      ${vehicleStatusPanel(v)}<div class="hbox"><h5>天車實際運行資訊</h5>${fld('軟體版本', '教學版 1.0')}${fld('Barcode', d.barcode)}${fld('Encoder', d.enc)}${fld('X 座標', d.x)}${fld('Y 座標', d.y)}${fld('Section ID', d.sect)}${fld('Address ID', d.addr)}${fld(COMM_MODE === 'mesh' ? 'Mesh 連線' : '連線 AP', v.ap ? (COMM_MODE === 'mesh' ? `${v.ap.id}（${v.meshHops} 跳、${Math.round(v.meshLat || 0)} ms）` : v.ap.id) : '—')}</div></div></div>`;
    } else if (hmiTab === 'records') {
     body = `<div class="hrecordlayout">${hmiRecords(v)}<div class="hcol"><button class="estop ${v.estop?'on':''}" data-a="estop"><span>${v.estop?'解除急停':'EMERGENCY STOP'}</span></button><div class="hbox"><h5>天車實際運行資訊</h5>${fld('Barcode',d.barcode)}${fld('Encoder',d.enc)}${fld('Section ID',d.sect)}${fld('Address ID',d.addr)}</div></div></div>`;
   } else if (hmiTab === 'detail') {
@@ -5150,7 +5210,7 @@ function renderHmi() {
       <tr><th>防墜</th><td colspan="4" class="mut">${v.guard < 0.01 ? '伸出（托住）' : v.guard > 0.99 ? '收合' : '動作中'}</td><td class="ops"><button data-a="guard:out">伸出</button><button data-a="guard:in">收合</button></td><td></td></tr>
       <tr><td colspan="7" class="stopRow"><button data-a="stop">■ 停止所有手動動作</button></td></tr></table>
       <details class="iod"><summary>I/O 感測器</summary><div class="io">${io.map(([n, on]) => `<div class="${on ? 'on' : ''}"><span>${n}</span></div>`).join('')}</div></details></div>
-      <div class="hcol">${recoveryBox(v, a)}<button class="estop small ${v.estop ? 'on' : ''}" data-a="estop"><span>${v.estop ? '解除急停' : 'E-STOP'}</span></button></div></div>`;
+      <div class="hcol">${vehicleStatusPanel(v)}${recoveryBox(v, a)}<button class="estop small ${v.estop ? 'on' : ''}" data-a="estop"><span>${v.estop ? '解除急停' : 'E-STOP'}</span></button></div></div>`;
   } else body = `<div class="hempty">教學版沒有開放這個畫面。現場異常排除請用「快速操作」。</div>`;
   const tabs = [['main', '主畫面'], ['quick', '快速操作（異常排除）'], ['detail', '詳細操作'], ['records', '系統紀錄']].filter(([k]) => hmiAllowedTab(k));
   patchHmiMarkup(el, `<div class="hwin gpcad" style="${hmiPos ? `left:${hmiPos[0]};top:${hmiPos[1]};transform:none` : ''}"><div class="hhead">
@@ -5163,7 +5223,9 @@ function renderHmi() {
       <button class="huser ${hmiUser ? 'in' : ''}" data-a="login" title="人員登入"><span class="hav"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4.2"/><path d="M3.5 21c.8-4.6 4.2-7 8.5-7s7.7 2.4 8.5 7z"/></svg><em>${hmiUser ? '🔓' : '🔒'}</em></span><span class="hun">${hmiUser || 'No User'}</span></button><button class="hclose" id="hmiClose" title="關閉">✕</button></div>
     <div class="htool">
       <span class="tg">模式</span><button data-a="manual" ${v.manual ? 'disabled' : ''}>天車切手動</button><button data-a="auto" ${!v.manual && !a ? 'disabled' : ''}>天車切自動</button>
-      <span class="sep"></span><span class="tg">線上</span><button data-a="offline" ${v.offline ? 'disabled' : ''}>下線</button><button data-a="online" ${v.offline || v.manual || a ? '' : 'disabled'}>上線</button>
+      <span class="sep"></span><span class="tg">派送模式</span><button data-a="offline" ${v.offline ? 'disabled' : ''}>AutoLocal</button><button data-a="online" ${v.offline || v.manual || a ? '' : 'disabled'}>AutoRemote</button>
+      <button data-a="opPause" ${v.operatorPause ? 'disabled' : ''}>操作暫停</button><button data-a="opContinue" ${v.operatorPause ? '' : 'disabled'}>解除操作暫停</button>
+      <button data-a="remove" ${v.installed === false ? 'disabled' : ''}>移除派送</button><button data-a="install" ${v.installed === false ? '' : 'disabled'}>安裝派送</button>
       <span class="sep"></span><button data-a="find">尋車</button><select id="hmiFoup" class="${v.homeFoup ? '' : 'unset'}" title="歸原點前要選：夾爪上有沒有 FOUP（要跟實際一樣，不一致不能歸原點）"><option value="" ${v.homeFoup ? '' : 'selected'}>FOUP：請選擇</option><option value="yes" ${v.homeFoup === 'yes' ? 'selected' : ''}>有 FOUP</option><option value="no" ${v.homeFoup === 'no' ? 'selected' : ''}>無 FOUP</option></select><button data-a="home:all">歸原點</button>
       <span class="hinfo">IP 10.0.1.${10 + vehicles.indexOf(v)}（示意）· ${time}</span></div>
     <div class="htabs">${tabs.map(([k, n]) => `<button data-tab="${k}" class="${hmiTab === k ? 'cur' : ''}">${n}</button>`).join('')}</div>
@@ -5501,8 +5563,8 @@ function updateUI() {
   $('vehList').innerHTML = vehicles.map(v => {
     const route = v.job ? `${v.job.from.name} → ${v.job.to.name}` : '';
     const pr = v.job && v.job.pri ? `<span class="pri${v.job.pri}">【${PRI_NAME[v.job.pri]}】</span>` : '';
-    return `<tr class="v${v === followed ? ' sel' : ''}" data-id="${v.id}"><td><i class="dot" style="background:${v.color}"></i>${v.id}</td>` +
-      `<td>${stateText(v)}</td><td class="route" title="${route}">${pr}${route}</td><td style="text-align:right">${v.v.toFixed(1)}</td></tr>`;
+    return `<tr class="v${v === followed ? ' sel' : ''}" data-id="${v.id}"><td><i class="dot" style="background:${vehicleMapColor(v)}"></i>${v.id}</td>` +
+      `<td>${vehicleMode(v)} · ${vehicleDiagnosis(v).title}<br>${stateText(v)}</td><td class="route" title="${route}">${pr}${route}</td><td style="text-align:right">${v.v.toFixed(1)}</td></tr>`;
   }).join('');
   renderAlarms();
   $('alarmCount').textContent = alarms.length; $('alarmBadge').textContent = alarms.length || ''; $('alarmBadge').className = alarms.length ? 'on' : '';
@@ -5532,7 +5594,7 @@ function updateUI() {
   if (followed) {
     const f = followed, inMaint = f.maintReq || f.state === 'toMaint' || MAINT_STATES.includes(f.state);
     $('followState').textContent = ' · ' + stateText(f) + (f.carry ? ' · ' + f.carry.id : '') + (f.maintReq && f.state !== 'toMaint' ? ' · 排隊等保養' : '');
-    $('btnOnline').textContent = f.offline ? '切上線' : '切下線';
+    $('btnOnline').textContent = f.offline ? '切 AutoRemote' : '切 AutoLocal';
     $('btnOnline').className = f.offline ? 'off' : '';
     $('btnOnline').disabled = !!(f.offline && inMaint);
     $('btnVehPm').disabled = !f.offline || !!inMaint;
@@ -6020,19 +6082,30 @@ const MTL_W = 1024, MTL_H = 720, MTL_NEAR = 1.4, MTL_SW = 0.42;   // 畫布大�
 const MTL_FONT = '"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif';
 
 function mtlInit(L) {
-  L.mtl = { mode: 'auto', run: true, ctrlF: null, aln: 'clamp', hid: 'out', stp: 'in', mv: 0, mvTo: 0, stopped: false, load: 12,
+  L.mtl = { alive: true, hostMessage: '', lastSync: null, mode: 'auto', run: true, ctrlF: null, aln: 'clamp', hid: 'out', stp: 'in', mv: 0, mvTo: 0, stopped: false, load: 12,
     seq: [], busy: false, cid: '20', emo: false, alarm: false, inDone: false, msg: '', passSide: null, passT: 0, autoRepair: false,
     hs: { oReq: 0, oRep: 0, oSafe: 0, oRc: '----', oCid: '00', iReq: 0, iRep: 0, iSafe: 0, iRc: '----', iCid: '00' },
     ui: { pg: 'main', pop: null, kb: '', press: null }, dirty: true, drawT: 0 };
 }
 const mtlCtrl = M => M.ctrlF || (M.mode === 'auto' && M.run ? '上位控制' : '本地控制');
-const mtlOnline = M => M.mode === 'auto' && M.run && !M.alarm && mtlCtrl(M) === '上位控制';
+const mtlOnline = M => M.alive !== false && M.mode === 'auto' && M.run && !M.alarm && !M.emo && mtlCtrl(M) === '上位控制';
 // 動作暫停：自動模式按了運轉停止、EMO 按下、或 EMO 復歸後還沒按異常清除
-const mtlFrozen = M => (M.mode === 'auto' && !M.run) || M.emo || M.alarm;
+const mtlFrozen = M => M.alive === false || (M.mode === 'auto' && !M.run) || M.emo || M.alarm;
 const mtlAtUp = L => L.rail <= 0.0005, mtlAtDn = L => L.rail >= 0.9995;
 const mtlCar = L => L.busy && MAINT_STATES.includes(L.busy.state) ? L.busy : null;   // 台面上的車（還在路上的不算）
 // 系統可以把排隊的車派到這台：上位控制、沒有動作中、台面在上面而且軌道接好
-const mtlReady = L => { const M = L.mtl; return mtlOnline(M) && !M.seq.length && !M.mv && mtlAtUp(L) && M.aln === 'clamp' && M.hid === 'out' && M.stp === 'in'; };
+function mtlEntryReason(L) {
+  const M = L.mtl;
+  if (M.alive === false) return 'MTL 通訊中斷';
+  if (mtlFrozen(M)) return 'MTL 停止／EMO／警報中';
+  if (!mtlAtUp(L) || M.mv) return 'MTL 台面不在上定位或升降中';
+  if (M.aln !== 'clamp') return 'ALN 未夾緊';
+  if (M.hid !== 'out') return 'HID 取電器未伸出';
+  if (M.stp !== 'in') return 'STP(B) 擋車器未縮回';
+  return '';
+}
+const mtlEntryReady = L => !mtlEntryReason(L);
+const mtlReady = L => mtlOnline(L.mtl) && !L.mtl.seq.length && !L.mtl.mv && mtlEntryReady(L);
 const mtlPosMm = L => -8 - (H - liftY(L.rail)) * 1000;
 function mtlSetAln(M, a) { M.aln = a; M.stp = a === 'clamp' ? 'in' : 'out'; }
 function mtlMove(L, to) { const M = L.mtl; M.mvTo = to; M.mv = Math.sign(to - L.rail); M.stopped = false; }
@@ -6043,6 +6116,7 @@ function mtlCantCall(v, L) {
   if (L.busy) return 'MTL 台面已經有車或已預約';
   if (v.fault || v.estop) return `${v.id} 異常中`;
   if (v.manual) return `${v.id} 是手動模式`;
+  if (v.operatorPause) return `${v.id} 操作暫停中`;
   if (!commOk(v)) return `${v.id} 通訊中斷`;
   if (v.state === 'toMaint' || MAINT_STATES.includes(v.state)) return `${v.id} 已經在維修流程`;
   if (v.carry || v.state === 'toDrop' || TRANSFERRING.includes(v.state)) return `${v.id} 車上有貨／任務中`;
@@ -6050,6 +6124,7 @@ function mtlCantCall(v, L) {
 }
 // 把車派到這台 MTL（人員叫車）：還沒取到貨的任務取消，排隊等維修的話從排隊拿出來
 function mtlDispatch(v, L) {
+  if (!mtlEntryReady(L)) return false;
   if (v.state === 'toPick') cancelPick(v);
   const qi = maintQueue.indexOf(v); if (qi >= 0) maintQueue.splice(qi, 1);
   if (!setTarget(v, L)) return false;
@@ -6059,13 +6134,14 @@ function mtlDispatch(v, L) {
 // 車開到台面上停好（simulation.js 到達捲揚機時呼叫）
 function mtlArrive(v) {
   const L = v.lifter, M = L.mtl;
+  if (!mtlEntryReady(L)) { v.v = 0; v.target = { seg: L.seg, d: L.d }; M.msg = `等待進車：${mtlEntryReason(L)}`; M.dirty = true; return false; }
   v.state = 'repair'; v.v = 0; v.lift = L.rail; v.mtlLowered = false;
   M.passSide = 'B'; M.passT = simTime + 0.8; M.dirty = true;
   log(`🔧 ${v.id} 開到${L.name}台面上`);
 }
 // 車離開台面、回到軌道
 function mtlRelease(L) {
-  const v = L.busy, M = L.mtl; if (!v) return;
+  const v = L.busy, M = L.mtl; if (!v || !mtlEntryReady(L)) return;
   v.lift = 0; v.lifter = null; L.busy = null; L.rail = 0; maintDone++;
   const why = v.maintReq; v.maintReq = null; v.mtlLowered = false;
   v.state = 'idle'; v.route = []; v.target = null; v.pushed = false; v.standby = simTime + ONLINE_STANDBY;
@@ -6159,6 +6235,7 @@ function mtlAct(L, a) {
   M.dirty = true;
   // EMO：按下中什麼都不能操作（只能切畫面）；旋轉復歸後要先按「異常清除」
   const nav = a === 'menu' || a === 'close' || a.startsWith('pg:') || a === 'popAuto' || a === 'popMode' || a === 'lock' || a === 'na' || a === 'alarmStop';
+  if (M.alive === false && !nav) return m('MTL 通訊中斷，命令未送出');
   if (M.emo && !nav) return m('EMO 緊急停止中：先把 EMO 旋轉復歸，再按「異常清除」');
   if (M.alarm && a === 'alarmClr') { M.alarm = false; log(`✔ ${L.name} MTL 異常清除`); return m(M.mode === 'auto' ? '異常清除：按「自動運轉操作 → 運轉啟動」恢復自動運轉' : '異常清除完成'); }
   if (M.alarm && !nav) return m('異常中（EMO）：請先按「異常清除」');
@@ -6195,14 +6272,14 @@ function mtlAct(L, a) {
     if (!callOk()) return;
     if (M.seq.length || M.mv) return m('動作中');
     if (L.busy) return m(mtlCar(L) ? '台面上已經有車' : `${L.busy.id} 正在開過來`);
-    if (!mtlAtUp(L) || M.aln !== 'clamp' || M.hid !== 'out') return m('台面要在 UP、ALN 夾緊、HID 伸出');
+    if (!mtlEntryReady(L)) return m(mtlEntryReason(L));
     const cid = M.cid, fail = why => { M.hs.oRep = 1; M.hs.oRc = '1'; M.msg = `OHTC 回覆 Return Code 1：${why}`;
       M.seq.splice(1, Infinity, { w: 2.5 }, { do: () => { M.hs.oReq = M.hs.oRep = M.hs.oSafe = 0; M.hs.oRc = '----'; M.hs.oCid = '00'; M.busy = false; } }); };
     let v = null;
     M.busy = 'out';
     M.seq = [{ do: () => { M.hs.oReq = 1; M.hs.oCid = cid; }, msg: `MTL Car Out Request：叫 ${cid} 號車`, w: 0.9 },
       { do: () => { v = mtlByCid(cid); const why = mtlCantCall(v, L); if (why) return fail(why); M.hs.oRep = 1; M.hs.oRc = '0'; M.msg = 'OHTC 回覆 Car Out Reply'; }, w: 0.9 },
-      { do: () => { if (!mtlDispatch(v, L)) return fail('路線不通'); M.hs.oSafe = 1; M.msg = `Car Out Safe Check OK，OHTC 派 ${v.id} 開過來`; log(`🔧 ${L.name} 人員叫車：${v.id} 開往維修區`); } },
+      { do: () => { if (!mtlDispatch(v, L)) return fail(mtlEntryReason(L) || '路線不通'); M.hs.oSafe = 1; M.msg = `Car Out Safe Check OK，OHTC 派 ${v.id} 開過來`; log(`🔧 ${L.name} 人員叫車：${v.id} 開往維修區`); } },
       { until: () => mtlCar(L) === v },
       { do: () => { M.seq.splice(1, Infinity, ...mtlLowerSteps(L, v)); } }];
     return;
@@ -6243,8 +6320,8 @@ function mtlAct(L, a) {
   if (a === 'alnC') { if (!man()) return; if (!mtlAtUp(L)) return m('MTL 不在 UP 位置，ALN 不能夾緊'); mtlSetAln(M, 'clamp'); return m('歸正 ALN 夾緊 → STP(B) 自動縮回'); }
   if (a === 'alnL') { if (!man()) return; if (L.busy && !mtlCar(L)) return m(`${L.busy.id} 正在開過來，ALN 不能放鬆`); mtlSetAln(M, 'loose'); return m('歸正 ALN 放鬆 → STP(B) 自動伸出'); }
   if (a === 'hidO') { if (!man()) return; if (!mtlAtUp(L)) return m('台面不在 UP，HID 不能伸出'); M.hid = 'out'; return m('HID 伸出'); }
-  if (a === 'hidI') { if (!man()) return; M.hid = 'in'; return m('HID 縮回'); }
-  if (a === 'stpO') { if (!man()) return; M.stp = 'out'; return m('STP(B) 伸出'); }
+  if (a === 'hidI') { if (!man()) return; if (L.busy && !mtlCar(L)) return m(`${L.busy.id} 正在開過來，HID 不能縮回`); M.hid = 'in'; return m('HID 縮回'); }
+  if (a === 'stpO') { if (!man()) return; if (L.busy && !mtlCar(L)) return m(`${L.busy.id} 正在開過來，STP(B) 不能伸出`); M.stp = 'out'; return m('STP(B) 伸出'); }
   if (a === 'stpI') { if (!man()) return; if (M.aln === 'loose') return m('ALN 放鬆中，STP(B) 要擋著，不能縮回'); M.stp = 'in'; return m('STP(B) 縮回'); }
   if (['upE', 'upC', 'dnE', 'dnC'].includes(a)) {
     if (!man()) return;
@@ -6428,7 +6505,7 @@ function mtlDraw(L) {
   mtlBox(g, 284, 48, 100, 32, '#333', 'Unuse', 17, '#eee');
   mtlBox(g, 386, 48, 140, 32, ctrl === '上位控制' ? '#c9a6f0' : '#f2d64a', ctrl, 17, '#222');
   ({ main: mtlPageMain, call: mtlPageCall, manual: mtlPageManual })[U.pg](D);
-  mtlBox(g, 0, 598, MTL_W, 40, '#1c1f22', M.msg || ' ', 20, '#ffd04a', 'left');
+  mtlBox(g, 0, 598, MTL_W, 40, '#1c1f22', M.hostMessage ? `OHTC：${M.hostMessage}｜${M.msg}` : M.msg || ' ', 20, '#ffd04a', 'left');
   g.fillStyle = '#8c949c'; g.fillRect(0, 638, MTL_W, MTL_H - 638);
   [['pg:main', '主畫面', U.pg === 'main' ? 'g' : 'b'], ['menu', '操作畫面', U.pg !== 'main' ? 'g' : 'b'], ['na', '監視畫面'], ['na', '參數設定'], ['na', '紀錄資料'], ['na', '異常訊息'], ['alarmStop', '警報停止'], ['alarmClr', '異常清除', 'r']]
     .forEach(([a, t, sty], i) => mtlBtn(D, 4 + i * 127.5, 644, 123.5, 70, t, sty || 'b', a, 20));
@@ -6529,6 +6606,156 @@ document.getElementById('btnMtlWalk2').onclick = () => mtlApproach(LIFTERS[1]);
     const L = held; held = null; e.stopPropagation();
     L.mtl.ui.press = null; mtlDraw(L);
   }, true);
+}
+
+;
+
+// ===== mtl_admin.js =====
+// OHTC 電腦端維修梯管理。所有狀態與動作沿用 L.mtl，不另外建立一套設備狀態。
+function mtlHostRecord(L, action, message) {
+  const list = L.mtl.hostHistory || (L.mtl.hostHistory = []);
+  list.unshift({ time: fmt(simTime), action, message }); list.length = Math.min(list.length, 30);
+}
+function mtlHostAction(L, action, value) {
+  const M = L.mtl;
+  const done = (ok, message) => { mtlHostRecord(L, action, message); return { ok, message }; };
+  if (M.alive === false) return done(false, 'MTL 通訊中斷，命令未送出');
+  if (action === 'sync') {
+    M.lastSync = Date.now(); M.dirty = true;
+    return done(true, 'MTL 時間已與本機電腦同步（模擬時鐘共用本機時間）');
+  }
+  if (action === 'message') {
+    const text = String(value || '').trim();
+    if (!text || text.length > 32) return done(false, '請輸入 1～32 字的訊息');
+    M.hostMessage = text; M.dirty = true;
+    return done(true, '訊息已下載到機櫃觸控面板');
+  }
+  if (action === 'resetHandshake') {
+    if (M.seq.length || M.mv || L.busy || M.busy || M.autoRepair || M.inDone) return done(false, '台面有車、已預約或流程尚未完成，不能重設交握');
+    if (M.emo || M.alarm) return done(false, '先排除 EMO／警報，再重設交握');
+    for (const key of Object.keys(M.hs)) M.hs[key] = key.endsWith('Rc') ? '----' : key.endsWith('Cid') ? '00' : 0;
+    M.dirty = true;
+    return done(true, '交握已重設；台面位置、車輛、模式與機構位置均保留');
+  }
+  if (action === 'alarmReset') {
+    mtlAct(L, 'alarmClr');
+    return done(!M.alarm && !M.emo, M.msg);
+  }
+  if (!['carOut', 'cancelOut', 'carIn', 'inDone'].includes(action)) return done(false, '不支援的管理命令');
+  if (action === 'carOut') {
+    if (M.seq.length || M.mv || L.busy || M.busy) return done(false, 'MTL 已預約、有車或動作中');
+    if (!mtlOnline(M)) return done(false, '請先在機櫃設定自動模式、運轉啟動與上位控制');
+    const why = mtlEntryReason(L); if (why) return done(false, why);
+    const cid = String(value || '').replace(/^V/i, '');
+    if (!/^\d+$/.test(cid)) return done(false, '請選擇有效車號');
+    const carWhy = mtlCantCall(mtlByCid(cid), L); if (carWhy) return done(false, carWhy);
+    M.cid = String(+cid).padStart(2, '0');
+  }
+  const before = { seq: M.seq, busy: M.busy, inDone: M.inDone };
+  mtlAct(L, action);
+  const ok = action === 'carOut' || action === 'carIn' ? M.seq !== before.seq && M.seq.length > 0
+    : action === 'cancelOut' ? before.busy === 'out' && !M.busy
+    : before.inDone && !M.inDone;
+  return done(!!ok, ok && action === 'carOut' ? `已送出 ${M.cid} 號車 Car Out，等待交握與派車` : M.msg || '命令未執行');
+}
+function mtlHostStatus(L) {
+  const M = L.mtl, car = mtlCar(L), incoming = L.busy && !car;
+  return {
+    alive: M.alive !== false, car: car ? car.id : '無', incoming: incoming ? L.busy.id : '無',
+    hasCar: !!car, mode: M.mode === 'auto' ? 'Auto' : 'Manual', control: mtlCtrl(M),
+    moving: mtlFrozen(M) ? '停止／互鎖' : M.mv > 0 ? '下降中' : M.mv < 0 ? '上升中' : '停止',
+    position: mtlAtUp(L) ? 'Upper' : mtlAtDn(L) ? 'Lower' : '中途',
+    inPosition: mtlAtUp(L) || mtlAtDn(L), encoder: mtlPosMm(L), entry: mtlEntryReason(L),
+    stopped: mtlFrozen(M) || M.stopped, phase: M.msg || '待命',
+  };
+}
+const mtlEscape = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+let mtlAdminOpen = false, mtlAdminIndex = 0, mtlAdminTimer = 0, mtlAdminLast = '';
+function mtlAdminLifter() { return LIFTERS[mtlAdminIndex] || LIFTERS[0]; }
+function openMtlAdmin() {
+  const el = document.getElementById('mtlAdmin');
+  el.hidden = false; mtlAdminOpen = true; mtlAdminLast = '';
+  const select = document.getElementById('mtlHostVehicle'), old = select.value;
+  select.innerHTML = vehicles.map(v => `<option value="${mtlEscape(v.id.slice(1))}">${mtlEscape(v.id)}${v.carry ? '（有貨）' : v.manual ? '（手動）' : ''}</option>`).join('');
+  select.value = old || mtlAdminLifter().mtl.cid;
+  if (select.selectedIndex < 0) select.selectedIndex = 0;
+  mtlAdminRender(); document.getElementById('mtlAdminClose').focus();
+}
+function closeMtlAdmin() { mtlAdminOpen = false; document.getElementById('mtlAdmin').hidden = true; document.getElementById('btnMtlAdmin').focus(); }
+function mtlAdminRender() {
+  if (!mtlAdminOpen) return;
+  const L = mtlAdminLifter(), M = L.mtl, S = mtlHostStatus(L), e = mtlEscape;
+  const fields = [
+    ['Alive（模擬連線）', S.alive ? '正常' : '中斷'], ['Current Car ID', S.car], ['在途／預約車', S.incoming],
+    ['Has VH（在席）', S.hasCar ? '有車' : '無車'], ['Mode', S.mode], ['控制權', S.control],
+    ['Location', S.position], ['Moving Status', S.moving], ['Encoder（示意 mm）', S.encoder.toFixed(2)],
+    ['In Position', S.inPosition ? '到位' : '未到位'], ['Stop Signal', S.stopped ? 'ON' : 'OFF'],
+    ['ALN／HID／STP(B)', `${M.aln === 'clamp' ? '夾緊' : '放鬆'}／${M.hid === 'out' ? '伸出' : '縮回'}／${M.stp === 'out' ? '伸出' : '縮回'}`],
+    ['EMO／警報', `${M.emo ? '按下' : '解除'}／${M.alarm ? '異常' : '正常'}`], ['機櫃 Car ID', M.cid],
+    ['進車條件', S.entry || '就緒'], ['最後對時', M.lastSync ? new Date(M.lastSync).toLocaleString('zh-TW') : '尚未對時'],
+  ];
+  const signature = JSON.stringify([fields, M.hs, M.hostMessage, S.phase, M.hostHistory]);
+  if (signature !== mtlAdminLast) {
+    mtlAdminLast = signature;
+    document.getElementById('mtlHostStatus').innerHTML = fields.map(([key, value]) => `<div><dt>${e(key)}</dt><dd>${e(value)}</dd></div>`).join('');
+    document.getElementById('mtlHostPhase').textContent = S.phase;
+    document.getElementById('mtlHostMessageNow').textContent = M.hostMessage || '尚未下載訊息';
+    const rows = [['Car Out', 'o'], ['Car In', 'i']];
+    document.getElementById('mtlHostHandshake').innerHTML = rows.map(([name, k]) => `<tr><th>${name}</th>${['Req','Rep','Safe','Rc','Cid'].map(key => `<td>${e(M.hs[k + key])}</td>`).join('')}</tr>`).join('');
+    document.getElementById('mtlHostHistory').innerHTML = (M.hostHistory || []).map(r => `<li><time>${e(r.time)}</time> ${e(r.action)}：${e(r.message)}</li>`).join('') || '<li>尚無電腦端操作</li>';
+  }
+  const idle = S.alive && !L.busy && !M.busy && !M.seq.length && !M.mv;
+  document.querySelector('#mtlAdmin [data-mtl-host="carOut"]').disabled = !idle || !mtlOnline(M) || !!S.entry;
+  document.querySelector('#mtlAdmin [data-mtl-host="carIn"]').disabled = !S.hasCar || !mtlOnline(M) || !!M.seq.length || !!M.mv;
+  document.querySelector('#mtlAdmin [data-mtl-host="cancelOut"]').disabled = M.busy !== 'out' || S.hasCar;
+  document.querySelector('#mtlAdmin [data-mtl-host="inDone"]').disabled = !M.inDone;
+  document.querySelector('#mtlAdmin [data-mtl-host="resetHandshake"]').disabled = !idle || !!M.autoRepair || !!M.inDone || M.emo || M.alarm;
+}
+function mtlAdminTick(dt) {
+  if (!mtlAdminOpen) return;
+  mtlAdminTimer -= dt; if (mtlAdminTimer > 0) return;
+  mtlAdminTimer = .2; mtlAdminRender();
+}
+{
+  const root = document.createElement('div'); root.id = 'mtlAdmin'; root.hidden = true;
+  root.innerHTML = `<section class="mtlHostWindow" role="dialog" aria-modal="true" aria-labelledby="mtlHostTitle">
+    <header><div><h2 id="mtlHostTitle">OHTC・MTL 管理</h2><p>電腦端操作與機櫃共用設備狀態</p></div><button id="mtlAdminClose" aria-label="關閉 MTL 管理">✕</button></header>
+    <div class="mtlHostBody"><div class="mtlHostTools"><label>維修升降機<select id="mtlHostLifter">${LIFTERS.map((L, i) => `<option value="${i}">${mtlEscape(L.name)}</option>`).join('')}</select></label>
+    <label>Car Out 車號<select id="mtlHostVehicle"></select></label><button data-mtl-host="carOut">Car Out・送入維修梯</button><button data-mtl-host="cancelOut">取消 Car Out</button><button data-mtl-host="carIn">Car In・送回運行線</button><button data-mtl-host="inDone">入車完成確認</button></div>
+    <p class="mtlHostNote">叫車需機櫃為 Auto＋運轉啟動＋上位控制。可在此監看與叫車；現場機構操作仍在機櫃面板進行。</p>
+    <p id="mtlHostFeedback" role="status" aria-live="polite">選擇 MTL 與車號開始操作。</p>
+    <div class="mtlHostColumns"><section><h3>Lift Info・即時狀態</h3><dl id="mtlHostStatus"></dl></section>
+    <section><h3>流程與交握</h3><p id="mtlHostPhase"></p><div class="mtlHostTable"><table><thead><tr><th>方向</th><th>Request</th><th>Reply</th><th>Safe</th><th>Return Code</th><th>Car ID</th></tr></thead><tbody id="mtlHostHandshake"></tbody></table></div>
+    <div class="mtlHostTools"><button data-mtl-host="sync">MTL 時間同步</button><button data-mtl-host="alarmReset">警報重設</button><button data-mtl-host="resetHandshake">Reset All Handshake</button></div>
+    <label class="mtlHostMessage">下載至機櫃的訊息<input id="mtlHostMessageInput" maxlength="32" placeholder="輸入 1～32 字"><button data-mtl-host="message">訊息下載</button></label><p>機櫃目前訊息：<span id="mtlHostMessageNow"></span></p>
+    <p class="mtlHostNote">重設交握僅能在無車、無預約且流程完成時執行；不會移動台面或清除車輛。警報重設不能解除實體 EMO。</p>
+    <div class="mtlHostTools"><button data-mtl-host="view">查看維修區</button><button data-mtl-host="cabinet">前往機櫃面板</button></div>
+    <h3>電腦端操作紀錄</h3><ol id="mtlHostHistory"></ol></section></div></div></section>`;
+  document.body.appendChild(root);
+  document.getElementById('btnMtlAdmin').onclick = openMtlAdmin;
+  document.getElementById('mtlAdminClose').onclick = closeMtlAdmin;
+  document.getElementById('mtlHostLifter').onchange = event => {
+    mtlAdminIndex = Number(event.target.value); mtlAdminLast = '';
+    document.getElementById('mtlHostFeedback').textContent = '已切換 MTL；操作會作用於目前選擇的升降機。';
+    document.getElementById('mtlHostMessageInput').value = ''; mtlAdminRender();
+  };
+  root.addEventListener('click', event => {
+    const button = event.target.closest('[data-mtl-host]'); if (!button || button.disabled) return;
+    const action = button.dataset.mtlHost, L = mtlAdminLifter();
+    if (action === 'view' || action === 'cabinet') { closeMtlAdmin(); if (action === 'view') focusMaint(L); else mtlApproach(L); return; }
+    const value = action === 'carOut' ? document.getElementById('mtlHostVehicle').value : document.getElementById('mtlHostMessageInput').value;
+    const result = mtlHostAction(L, action, value), feedback = document.getElementById('mtlHostFeedback');
+    feedback.textContent = result.message; feedback.className = result.ok ? 'success' : 'failure';
+    mtlAdminRender();
+  });
+  root.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); closeMtlAdmin(); }
+    if (event.key === 'Tab') {
+      const focusable = [...root.querySelectorAll('button:not(:disabled),select:not(:disabled),input:not(:disabled)')];
+      const first = focusable[0], last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    }
+  });
 }
 
 ;
@@ -8031,22 +8258,10 @@ function updateVisuals(t) {
     // 近的畫完整細節，遠的只畫簡化外形（被跟隨的車和透視模式一律完整）
     const near = xray || v === followed || cam.distanceTo(v.group.position) < GFX.lod;
     placeVehicle(v, near); v.group.visible = near;
-    // 狀態燈（照現場天車）：白＝待機、綠＝有任務或行駛中、綠燈閃＝取放貨中、紫燈閃＝前方有東西停車、紅綠交替＝歸原點中
-    const blink = Math.sin(t * 9) > 0 ? 1.8 : 0.12;
-    const transferring = TRANSFERRING.includes(v.state);
-    const moving = ['idle', 'toPick', 'toDrop', 'toMaint'].includes(v.state);
-    let ledC = C.green, ledK = 1.6;
-    if (transferring) ledK = blink;                                                   // 取放貨：綠燈閃
-    else if (moving && v.v < 0.05 && v.gapAhead < 1.5) { ledC = C.purple; ledK = blink; }   // 前方有車／障礙停車：紫燈閃
-    else if (v.state === 'idle' && !v.job && v.v < 0.05) { ledC = C.white; ledK = 1.1; }  // 待機（沒任務、停著）：白燈
+    const lamp = vehicleLamp(v, t);
+    const ledC = C[lamp.color], ledK = lamp.intensity;
     const lt = v.id + (v.job && v.job.pri ? ' ' + PRI_NAME[v.job.pri] : '');   // 名牌：載急件／特急的車標出來
     if (v.labelText !== lt) { v.labelText = lt; v.label.userData.draw(lt); }
-    if (v.offline && !v.job && !v.fault && ledC !== C.purple) { ledC = C.white; ledK = 0.45; }   // 下線（沒有任務）：暗白色
-    if (v.manual && !v.fault) { ledC = C.amber; ledK = 1.4; }                              // 手動模式：黃燈
-    if (v.state === 'toMaint' || MAINT_STATES.includes(v.state)) { ledC = C.cyan; ledK = v.state === 'repair' ? 1.2 : 1.6 * pulse; }   // 維修區：青色
-    if (v.standby > simTime && !v.manual) { ledC = C.white; ledK = 1.1; }   // 剛復歸上線：先白燈待機
-    if (v.fault) { ledC = C.red; ledK = 1.8 * pulse; }                // 異常：紅燈閃
-    if (v.homing) { ledC = Math.sin(t * 6) > 0 ? C.red : C.green; ledK = 1.6; }   // 歸原點中：紅綠交替
     if (near) {
       v.topMat.emissiveIntensity = v === followed ? 0.45 : 0;
       setLed(v.ledMat, ledC, ledK);
@@ -8115,6 +8330,7 @@ function loop(now) {
   if (e84Demo) e84DemoTick();
   pioVisuals(clock.elapsedTime);                                   // 機台端 E84 PIO 燈號（要在 updateVisuals 前，燈號一起寫回）
   updateVisuals(clock.elapsedTime);
+  mtlAdminTick(dt);
   mtlScreens(dt);                                                       // 維修區控制箱的 MTL 觸控螢幕
   alarmTick(paused ? 0 : dt * speed);
   updateLabelLod(dt);

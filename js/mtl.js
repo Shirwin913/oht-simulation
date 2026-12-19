@@ -11,19 +11,30 @@ const MTL_W = 1024, MTL_H = 720, MTL_NEAR = 1.4, MTL_SW = 0.42;   // 畫布大�
 const MTL_FONT = '"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif';
 
 function mtlInit(L) {
-  L.mtl = { mode: 'auto', run: true, ctrlF: null, aln: 'clamp', hid: 'out', stp: 'in', mv: 0, mvTo: 0, stopped: false, load: 12,
+  L.mtl = { alive: true, hostMessage: '', lastSync: null, mode: 'auto', run: true, ctrlF: null, aln: 'clamp', hid: 'out', stp: 'in', mv: 0, mvTo: 0, stopped: false, load: 12,
     seq: [], busy: false, cid: '20', emo: false, alarm: false, inDone: false, msg: '', passSide: null, passT: 0, autoRepair: false,
     hs: { oReq: 0, oRep: 0, oSafe: 0, oRc: '----', oCid: '00', iReq: 0, iRep: 0, iSafe: 0, iRc: '----', iCid: '00' },
     ui: { pg: 'main', pop: null, kb: '', press: null }, dirty: true, drawT: 0 };
 }
 const mtlCtrl = M => M.ctrlF || (M.mode === 'auto' && M.run ? '上位控制' : '本地控制');
-const mtlOnline = M => M.mode === 'auto' && M.run && !M.alarm && mtlCtrl(M) === '上位控制';
+const mtlOnline = M => M.alive !== false && M.mode === 'auto' && M.run && !M.alarm && !M.emo && mtlCtrl(M) === '上位控制';
 // 動作暫停：自動模式按了運轉停止、EMO 按下、或 EMO 復歸後還沒按異常清除
-const mtlFrozen = M => (M.mode === 'auto' && !M.run) || M.emo || M.alarm;
+const mtlFrozen = M => M.alive === false || (M.mode === 'auto' && !M.run) || M.emo || M.alarm;
 const mtlAtUp = L => L.rail <= 0.0005, mtlAtDn = L => L.rail >= 0.9995;
 const mtlCar = L => L.busy && MAINT_STATES.includes(L.busy.state) ? L.busy : null;   // 台面上的車（還在路上的不算）
 // 系統可以把排隊的車派到這台：上位控制、沒有動作中、台面在上面而且軌道接好
-const mtlReady = L => { const M = L.mtl; return mtlOnline(M) && !M.seq.length && !M.mv && mtlAtUp(L) && M.aln === 'clamp' && M.hid === 'out' && M.stp === 'in'; };
+function mtlEntryReason(L) {
+  const M = L.mtl;
+  if (M.alive === false) return 'MTL 通訊中斷';
+  if (mtlFrozen(M)) return 'MTL 停止／EMO／警報中';
+  if (!mtlAtUp(L) || M.mv) return 'MTL 台面不在上定位或升降中';
+  if (M.aln !== 'clamp') return 'ALN 未夾緊';
+  if (M.hid !== 'out') return 'HID 取電器未伸出';
+  if (M.stp !== 'in') return 'STP(B) 擋車器未縮回';
+  return '';
+}
+const mtlEntryReady = L => !mtlEntryReason(L);
+const mtlReady = L => mtlOnline(L.mtl) && !L.mtl.seq.length && !L.mtl.mv && mtlEntryReady(L);
 const mtlPosMm = L => -8 - (H - liftY(L.rail)) * 1000;
 function mtlSetAln(M, a) { M.aln = a; M.stp = a === 'clamp' ? 'in' : 'out'; }
 function mtlMove(L, to) { const M = L.mtl; M.mvTo = to; M.mv = Math.sign(to - L.rail); M.stopped = false; }
@@ -34,6 +45,7 @@ function mtlCantCall(v, L) {
   if (L.busy) return 'MTL 台面已經有車或已預約';
   if (v.fault || v.estop) return `${v.id} 異常中`;
   if (v.manual) return `${v.id} 是手動模式`;
+  if (v.operatorPause) return `${v.id} 操作暫停中`;
   if (!commOk(v)) return `${v.id} 通訊中斷`;
   if (v.state === 'toMaint' || MAINT_STATES.includes(v.state)) return `${v.id} 已經在維修流程`;
   if (v.carry || v.state === 'toDrop' || TRANSFERRING.includes(v.state)) return `${v.id} 車上有貨／任務中`;
@@ -41,6 +53,7 @@ function mtlCantCall(v, L) {
 }
 // 把車派到這台 MTL（人員叫車）：還沒取到貨的任務取消，排隊等維修的話從排隊拿出來
 function mtlDispatch(v, L) {
+  if (!mtlEntryReady(L)) return false;
   if (v.state === 'toPick') cancelPick(v);
   const qi = maintQueue.indexOf(v); if (qi >= 0) maintQueue.splice(qi, 1);
   if (!setTarget(v, L)) return false;
@@ -50,13 +63,14 @@ function mtlDispatch(v, L) {
 // 車開到台面上停好（simulation.js 到達捲揚機時呼叫）
 function mtlArrive(v) {
   const L = v.lifter, M = L.mtl;
+  if (!mtlEntryReady(L)) { v.v = 0; v.target = { seg: L.seg, d: L.d }; M.msg = `等待進車：${mtlEntryReason(L)}`; M.dirty = true; return false; }
   v.state = 'repair'; v.v = 0; v.lift = L.rail; v.mtlLowered = false;
   M.passSide = 'B'; M.passT = simTime + 0.8; M.dirty = true;
   log(`🔧 ${v.id} 開到${L.name}台面上`);
 }
 // 車離開台面、回到軌道
 function mtlRelease(L) {
-  const v = L.busy, M = L.mtl; if (!v) return;
+  const v = L.busy, M = L.mtl; if (!v || !mtlEntryReady(L)) return;
   v.lift = 0; v.lifter = null; L.busy = null; L.rail = 0; maintDone++;
   const why = v.maintReq; v.maintReq = null; v.mtlLowered = false;
   v.state = 'idle'; v.route = []; v.target = null; v.pushed = false; v.standby = simTime + ONLINE_STANDBY;
@@ -150,6 +164,7 @@ function mtlAct(L, a) {
   M.dirty = true;
   // EMO：按下中什麼都不能操作（只能切畫面）；旋轉復歸後要先按「異常清除」
   const nav = a === 'menu' || a === 'close' || a.startsWith('pg:') || a === 'popAuto' || a === 'popMode' || a === 'lock' || a === 'na' || a === 'alarmStop';
+  if (M.alive === false && !nav) return m('MTL 通訊中斷，命令未送出');
   if (M.emo && !nav) return m('EMO 緊急停止中：先把 EMO 旋轉復歸，再按「異常清除」');
   if (M.alarm && a === 'alarmClr') { M.alarm = false; log(`✔ ${L.name} MTL 異常清除`); return m(M.mode === 'auto' ? '異常清除：按「自動運轉操作 → 運轉啟動」恢復自動運轉' : '異常清除完成'); }
   if (M.alarm && !nav) return m('異常中（EMO）：請先按「異常清除」');
@@ -186,14 +201,14 @@ function mtlAct(L, a) {
     if (!callOk()) return;
     if (M.seq.length || M.mv) return m('動作中');
     if (L.busy) return m(mtlCar(L) ? '台面上已經有車' : `${L.busy.id} 正在開過來`);
-    if (!mtlAtUp(L) || M.aln !== 'clamp' || M.hid !== 'out') return m('台面要在 UP、ALN 夾緊、HID 伸出');
+    if (!mtlEntryReady(L)) return m(mtlEntryReason(L));
     const cid = M.cid, fail = why => { M.hs.oRep = 1; M.hs.oRc = '1'; M.msg = `OHTC 回覆 Return Code 1：${why}`;
       M.seq.splice(1, Infinity, { w: 2.5 }, { do: () => { M.hs.oReq = M.hs.oRep = M.hs.oSafe = 0; M.hs.oRc = '----'; M.hs.oCid = '00'; M.busy = false; } }); };
     let v = null;
     M.busy = 'out';
     M.seq = [{ do: () => { M.hs.oReq = 1; M.hs.oCid = cid; }, msg: `MTL Car Out Request：叫 ${cid} 號車`, w: 0.9 },
       { do: () => { v = mtlByCid(cid); const why = mtlCantCall(v, L); if (why) return fail(why); M.hs.oRep = 1; M.hs.oRc = '0'; M.msg = 'OHTC 回覆 Car Out Reply'; }, w: 0.9 },
-      { do: () => { if (!mtlDispatch(v, L)) return fail('路線不通'); M.hs.oSafe = 1; M.msg = `Car Out Safe Check OK，OHTC 派 ${v.id} 開過來`; log(`🔧 ${L.name} 人員叫車：${v.id} 開往維修區`); } },
+      { do: () => { if (!mtlDispatch(v, L)) return fail(mtlEntryReason(L) || '路線不通'); M.hs.oSafe = 1; M.msg = `Car Out Safe Check OK，OHTC 派 ${v.id} 開過來`; log(`🔧 ${L.name} 人員叫車：${v.id} 開往維修區`); } },
       { until: () => mtlCar(L) === v },
       { do: () => { M.seq.splice(1, Infinity, ...mtlLowerSteps(L, v)); } }];
     return;
@@ -234,8 +249,8 @@ function mtlAct(L, a) {
   if (a === 'alnC') { if (!man()) return; if (!mtlAtUp(L)) return m('MTL 不在 UP 位置，ALN 不能夾緊'); mtlSetAln(M, 'clamp'); return m('歸正 ALN 夾緊 → STP(B) 自動縮回'); }
   if (a === 'alnL') { if (!man()) return; if (L.busy && !mtlCar(L)) return m(`${L.busy.id} 正在開過來，ALN 不能放鬆`); mtlSetAln(M, 'loose'); return m('歸正 ALN 放鬆 → STP(B) 自動伸出'); }
   if (a === 'hidO') { if (!man()) return; if (!mtlAtUp(L)) return m('台面不在 UP，HID 不能伸出'); M.hid = 'out'; return m('HID 伸出'); }
-  if (a === 'hidI') { if (!man()) return; M.hid = 'in'; return m('HID 縮回'); }
-  if (a === 'stpO') { if (!man()) return; M.stp = 'out'; return m('STP(B) 伸出'); }
+  if (a === 'hidI') { if (!man()) return; if (L.busy && !mtlCar(L)) return m(`${L.busy.id} 正在開過來，HID 不能縮回`); M.hid = 'in'; return m('HID 縮回'); }
+  if (a === 'stpO') { if (!man()) return; if (L.busy && !mtlCar(L)) return m(`${L.busy.id} 正在開過來，STP(B) 不能伸出`); M.stp = 'out'; return m('STP(B) 伸出'); }
   if (a === 'stpI') { if (!man()) return; if (M.aln === 'loose') return m('ALN 放鬆中，STP(B) 要擋著，不能縮回'); M.stp = 'in'; return m('STP(B) 縮回'); }
   if (['upE', 'upC', 'dnE', 'dnC'].includes(a)) {
     if (!man()) return;
@@ -419,7 +434,7 @@ function mtlDraw(L) {
   mtlBox(g, 284, 48, 100, 32, '#333', 'Unuse', 17, '#eee');
   mtlBox(g, 386, 48, 140, 32, ctrl === '上位控制' ? '#c9a6f0' : '#f2d64a', ctrl, 17, '#222');
   ({ main: mtlPageMain, call: mtlPageCall, manual: mtlPageManual })[U.pg](D);
-  mtlBox(g, 0, 598, MTL_W, 40, '#1c1f22', M.msg || ' ', 20, '#ffd04a', 'left');
+  mtlBox(g, 0, 598, MTL_W, 40, '#1c1f22', M.hostMessage ? `OHTC：${M.hostMessage}｜${M.msg}` : M.msg || ' ', 20, '#ffd04a', 'left');
   g.fillStyle = '#8c949c'; g.fillRect(0, 638, MTL_W, MTL_H - 638);
   [['pg:main', '主畫面', U.pg === 'main' ? 'g' : 'b'], ['menu', '操作畫面', U.pg !== 'main' ? 'g' : 'b'], ['na', '監視畫面'], ['na', '參數設定'], ['na', '紀錄資料'], ['na', '異常訊息'], ['alarmStop', '警報停止'], ['alarmClr', '異常清除', 'r']]
     .forEach(([a, t, sty], i) => mtlBtn(D, 4 + i * 127.5, 644, 123.5, 70, t, sty || 'b', a, 20));

@@ -223,11 +223,12 @@ function requestMaint(v, why) {
 // 切上線／下線：下線的車不再接新任務；手上的任務會做完，之後在線上慢慢巡航（不停在軌道上擋路）
 function setOffline(v, off) {
   if (!v || !!v.offline === off) return;
+  if (!off && !commOk(v)) { log(`${v.id} 通訊中斷，不能切 AutoRemote`); return; }
   v.offline = off;
-  if (off) log(`⏸ ${v.id} 切下線${v.job ? '（手上的任務做完後就不再接新任務）' : '，不再接新任務'}`);
+  if (off) log(`⏸ ${v.id} 切 AutoLocal（本地，不接新派送）${v.job ? '（手上的任務做完後就不再接新任務）' : '，不再接新任務'}`);
   else {
     if (v.maintReq || v.state === 'toMaint' || MAINT_STATES.includes(v.state)) { v.offline = true; log(`${v.id} 還在保養流程中，不能切上線`); return; }
-    log(`▶ ${v.id} 切上線，開始接任務`);
+    log(`▶ ${v.id} 切 AutoRemote（遠端）；依派送資格接任務`);
   }
 }
 // 對單台下線的車下「保養」指令

@@ -277,6 +277,7 @@ function holdBlock(v, ax, dir) {                                         // 回�
     if (v.guard > 0.01 && v.carry) return '有貨時防墜要先「伸出」才能走行';
     if (v.lifter && MAINT_STATES.includes(v.state)) {                    // 停在維修區 MTL 台面上：台面要接回軌道才能開走（mtl.js）
       const L = v.lifter, M = L.mtl;
+      if (mtlFrozen(M)) return 'MTL 通訊中斷／停止／急停中，不能走行';
       if (L.rail > 0.0005 || M.mv) return 'MTL 台面不在上定位，不能走行';
       if (M.hid !== 'out') return 'MTL 的 HID 取電器縮回，天車沒有電不能走行';
       if (M.aln !== 'clamp' || M.stp !== 'in') return 'MTL 的 ALN 沒夾緊／STP(B) 擋著，不能走行';
@@ -454,6 +455,16 @@ function hmiAct(act) {
   }
   const a = vAlarm(v), [kind, axis] = act.split(':');
   switch (kind) {
+    case 'opPause':
+      if (!commOk(v)) return hmiMsg('通訊中斷，無法送出操作暫停命令');
+      if (v.manual || v.homing) return hmiMsg('手動／歸原點中請使用手動停止或急停');
+      v.operatorPause = true; v.v = 0; log(`⏸ ${v.id} 操作暫停`); return hmiMsg('操作暫停，命令保留；確認現場狀況後再解除');
+    case 'opContinue':
+      if (!commOk(v)) return hmiMsg('通訊中斷，無法送出解除暫停命令');
+      if (v.estop || v.fault || v.manual) return hmiMsg('先完成急停／異常排除並切回自動');
+      v.operatorPause = false; log(`▶ ${v.id} 解除操作暫停`); return hmiMsg('已解除操作暫停，防撞與路權互鎖仍有效');
+    case 'install': v.installed = true; return hmiMsg('已安裝登錄；仍需 AutoRemote、連線與互鎖正常才能接任務');
+    case 'remove': v.installed = false; return hmiMsg('已移除派送登錄；不接新任務，既有任務繼續完成');
     case 'manual':
       if (v.manual) return hmiMsg('已經是手動模式');
       if (v.v > 0.05 && !v.fault) return hmiMsg('天車行駛中不能切手動，請等它停下來（或先按急停）');
@@ -546,9 +557,10 @@ function hmiAct(act) {
     }
     case 'stop': if (v.man || v.homing) { v.man = {}; if (v.homing) { v.homing = null; log(`🛠 ${v.id} 歸原點中斷`); } hmiMsg('停止：所有手動動作停止'); } return;
     case 'find': setFollow(v); return hmiMsg(`尋車：鏡頭跟隨 ${v.id}`);
-    case 'online': {                                                       // 切上線：手動或有異常時，先檢查條件切回自動，再上線
+    case 'online': {
+      if (!commOk(v)) return hmiMsg('通訊中斷，請先確認連線；切遠端不會修復通訊');                                                       // 切上線：手動或有異常時，先檢查條件切回自動，再上線
       if (v.manual || a) { hmiAuto(v, a); if (v.manual || vAlarm(v)) return; }
-      setOffline(v, false); hmiMsg('已切上線：天車恢復自動、重新接任務 ✔'); return;
+      setOffline(v, false); if (v.offline) return hmiMsg('維修流程尚未完成，不能切 AutoRemote'); hmiMsg(v.installed === false ? 'AutoRemote：目前移除登錄，仍不接新任務' : '已切 AutoRemote；派送仍受暫停、警報與待機狀態限制'); return;
     }
     case 'cargo': return hmiCargo(v, a, axis);
     case 'drop': {                                                       // 清貨放到機台上：人員操作 側移對準 Port／捲揚下降到放貨位置
@@ -650,8 +662,8 @@ function hmiData(v) {
   const p = v.group.position, a = vAlarm(v), j = v.job;
   return {
     a, code: a && !a.codeCleared ? a.info.code : '0',
-    status: v.estop ? '緊急停止' : a && a.autoRec ? '自動復歸中' : a && !a.codeCleared ? '異常停止' : a ? '手動復歸中' : v.homing ? '歸原點中' : v.manual ? '手動模式' : v.standby > simTime ? '自動待機（剛上線）' : v.state === 'idle' ? (v.parked ? '自動待機' : '自動巡航') : TRANSFERRING.includes(v.state) ? '自動取放中' : '自動運行',
-    cmd: j ? `T${String(j.id).padStart(6, '0')}` : '—', step: stateText(v), mode: v.manual ? 'Manual 模式' : 'Auto 模式',
+    status: vehicleDiagnosis(v).title,
+    cmd: j ? `T${String(j.id).padStart(6, '0')}` : '—', step: stateText(v), mode: vehicleMode(v),
     from: j ? j.from.name : '—', to: j ? j.to.name : '—', moveTo: v.target ? `${10000 + v.target.seg.to.id}` : '—', lot: j ? j.foup.id : '—',
     run: v.v > 0.02 ? 'moving' : 'stop', addr: 10000 + v.seg.to.id, sect: 1000 + v.seg.id, dist: Math.round(v.d * 1000),
     claw: v.claw > 0.99 ? (v.carry ? '閉極限（有貨）' : '閉極限') : v.claw < 0.01 ? '開極限' : a && a.clawUnknown && !(v.man && v.man.claw !== undefined) && !v.homing ? '狀態不明' : '動作中', carry: v.carry ? v.carry.id : 'none',
@@ -732,7 +744,7 @@ function renderHmi() {
       <h5>天車回傳狀態</h5>${fld('走行狀態', d.run, 'w')}${fld('Address', d.addr)}${fld('Section', d.sect)}${fld('Distance', d.dist)}${fld('夾爪狀態', d.claw, 'w')}${fld('山形上下手', v.handSw ? '換手中' : `前${handName(v.hf)}／後${handName(v.hr)}`, 'w')}${fld('前車／後車', (([fc, rc]) => `${fc ? '入彎' : '直線'}／${rc ? '入彎' : '直線'}`)(bogieInCurve(v)), 'w')}${fld('實際貨物 ID', d.carry)}${e84Panel(v)}</div>
       <div class="hpic">${vehicleSvg(d, v)}</div>
       <div class="hcol"><button class="estop ${v.estop ? 'on' : ''}" data-a="estop"><span>${v.estop ? '解除急停' : 'EMERGENCY STOP'}</span></button>
-      <div class="hbox"><h5>天車實際運行資訊</h5>${fld('軟體版本', '教學版 1.0')}${fld('Barcode', d.barcode)}${fld('Encoder', d.enc)}${fld('X 座標', d.x)}${fld('Y 座標', d.y)}${fld('Section ID', d.sect)}${fld('Address ID', d.addr)}${fld(COMM_MODE === 'mesh' ? 'Mesh 連線' : '連線 AP', v.ap ? (COMM_MODE === 'mesh' ? `${v.ap.id}（${v.meshHops} 跳、${Math.round(v.meshLat || 0)} ms）` : v.ap.id) : '—')}</div></div></div>`;
+      ${vehicleStatusPanel(v)}<div class="hbox"><h5>天車實際運行資訊</h5>${fld('軟體版本', '教學版 1.0')}${fld('Barcode', d.barcode)}${fld('Encoder', d.enc)}${fld('X 座標', d.x)}${fld('Y 座標', d.y)}${fld('Section ID', d.sect)}${fld('Address ID', d.addr)}${fld(COMM_MODE === 'mesh' ? 'Mesh 連線' : '連線 AP', v.ap ? (COMM_MODE === 'mesh' ? `${v.ap.id}（${v.meshHops} 跳、${Math.round(v.meshLat || 0)} ms）` : v.ap.id) : '—')}</div></div></div>`;
    } else if (hmiTab === 'records') {
     body = `<div class="hrecordlayout">${hmiRecords(v)}<div class="hcol"><button class="estop ${v.estop?'on':''}" data-a="estop"><span>${v.estop?'解除急停':'EMERGENCY STOP'}</span></button><div class="hbox"><h5>天車實際運行資訊</h5>${fld('Barcode',d.barcode)}${fld('Encoder',d.enc)}${fld('Section ID',d.sect)}${fld('Address ID',d.addr)}</div></div></div>`;
   } else if (hmiTab === 'detail') {
@@ -752,7 +764,7 @@ function renderHmi() {
       <tr><th>防墜</th><td colspan="4" class="mut">${v.guard < 0.01 ? '伸出（托住）' : v.guard > 0.99 ? '收合' : '動作中'}</td><td class="ops"><button data-a="guard:out">伸出</button><button data-a="guard:in">收合</button></td><td></td></tr>
       <tr><td colspan="7" class="stopRow"><button data-a="stop">■ 停止所有手動動作</button></td></tr></table>
       <details class="iod"><summary>I/O 感測器</summary><div class="io">${io.map(([n, on]) => `<div class="${on ? 'on' : ''}"><span>${n}</span></div>`).join('')}</div></details></div>
-      <div class="hcol">${recoveryBox(v, a)}<button class="estop small ${v.estop ? 'on' : ''}" data-a="estop"><span>${v.estop ? '解除急停' : 'E-STOP'}</span></button></div></div>`;
+      <div class="hcol">${vehicleStatusPanel(v)}${recoveryBox(v, a)}<button class="estop small ${v.estop ? 'on' : ''}" data-a="estop"><span>${v.estop ? '解除急停' : 'E-STOP'}</span></button></div></div>`;
   } else body = `<div class="hempty">教學版沒有開放這個畫面。現場異常排除請用「快速操作」。</div>`;
   const tabs = [['main', '主畫面'], ['quick', '快速操作（異常排除）'], ['detail', '詳細操作'], ['records', '系統紀錄']].filter(([k]) => hmiAllowedTab(k));
   patchHmiMarkup(el, `<div class="hwin gpcad" style="${hmiPos ? `left:${hmiPos[0]};top:${hmiPos[1]};transform:none` : ''}"><div class="hhead">
@@ -765,7 +777,9 @@ function renderHmi() {
       <button class="huser ${hmiUser ? 'in' : ''}" data-a="login" title="人員登入"><span class="hav"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4.2"/><path d="M3.5 21c.8-4.6 4.2-7 8.5-7s7.7 2.4 8.5 7z"/></svg><em>${hmiUser ? '🔓' : '🔒'}</em></span><span class="hun">${hmiUser || 'No User'}</span></button><button class="hclose" id="hmiClose" title="關閉">✕</button></div>
     <div class="htool">
       <span class="tg">模式</span><button data-a="manual" ${v.manual ? 'disabled' : ''}>天車切手動</button><button data-a="auto" ${!v.manual && !a ? 'disabled' : ''}>天車切自動</button>
-      <span class="sep"></span><span class="tg">線上</span><button data-a="offline" ${v.offline ? 'disabled' : ''}>下線</button><button data-a="online" ${v.offline || v.manual || a ? '' : 'disabled'}>上線</button>
+      <span class="sep"></span><span class="tg">派送模式</span><button data-a="offline" ${v.offline ? 'disabled' : ''}>AutoLocal</button><button data-a="online" ${v.offline || v.manual || a ? '' : 'disabled'}>AutoRemote</button>
+      <button data-a="opPause" ${v.operatorPause ? 'disabled' : ''}>操作暫停</button><button data-a="opContinue" ${v.operatorPause ? '' : 'disabled'}>解除操作暫停</button>
+      <button data-a="remove" ${v.installed === false ? 'disabled' : ''}>移除派送</button><button data-a="install" ${v.installed === false ? '' : 'disabled'}>安裝派送</button>
       <span class="sep"></span><button data-a="find">尋車</button><select id="hmiFoup" class="${v.homeFoup ? '' : 'unset'}" title="歸原點前要選：夾爪上有沒有 FOUP（要跟實際一樣，不一致不能歸原點）"><option value="" ${v.homeFoup ? '' : 'selected'}>FOUP：請選擇</option><option value="yes" ${v.homeFoup === 'yes' ? 'selected' : ''}>有 FOUP</option><option value="no" ${v.homeFoup === 'no' ? 'selected' : ''}>無 FOUP</option></select><button data-a="home:all">歸原點</button>
       <span class="hinfo">IP 10.0.1.${10 + vehicles.indexOf(v)}（示意）· ${time}</span></div>
     <div class="htabs">${tabs.map(([k, n]) => `<button data-tab="${k}" class="${hmiTab === k ? 'cur' : ''}">${n}</button>`).join('')}</div>

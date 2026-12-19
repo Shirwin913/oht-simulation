@@ -538,3 +538,39 @@ button.ok:hover { background:#166534; }
 #alarmCard table.kt td, #alarmCard table.kt th { white-space: normal; overflow-wrap: anywhere; }
 #alarmCard table.kt td:first-child { white-space: nowrap; }   /* 第一欄是短標題，不拆行 */
 #alarmCard:not(.wide) img, #alarmCard:not(.wide) svg, #alarmCard:not(.wide) table { max-width: 100%; }
+
+/* 電腦端 MTL 管理：與現場機櫃共用狀態，窄畫面改為單欄。 */
+#mtlAdmin[hidden] { display:none; }
+#mtlAdmin { position:fixed; inset:0; z-index:1100; background:#020617c9; display:grid; place-items:center; padding:16px; }
+.mtlHostWindow { width:min(1080px,100%); max-height:94vh; display:flex; flex-direction:column; background:#111c28; color:#e2e8f0; border:1px solid #40546a; border-radius:14px; box-shadow:0 24px 90px #0009; }
+.mtlHostWindow header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 20px; border-bottom:1px solid #34465a; }
+.mtlHostWindow h2 { margin:0 0 4px; font-size:21px; }
+.mtlHostWindow header p { margin:0; color:#a8bacd; }
+.mtlHostWindow h3 { margin:0 0 12px; font-size:16px; color:#8edbe7; }
+.mtlHostWindow p { line-height:1.65; overflow-wrap:anywhere; }
+.mtlHostBody { padding:18px 20px; overflow:auto; }
+.mtlHostTools { display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin-bottom:12px; }
+.mtlHostTools label, .mtlHostMessage { display:flex; flex-direction:column; gap:6px; font-size:13px; }
+.mtlHostWindow button, .mtlHostWindow select, .mtlHostWindow input { min-height:36px; border:1px solid #496077; border-radius:7px; background:#1c3042; color:#edf5ff; padding:7px 10px; font:inherit; }
+.mtlHostWindow button { cursor:pointer; }
+.mtlHostWindow button:hover:not(:disabled) { background:#25465d; border-color:#60c9dc; }
+.mtlHostWindow button:disabled { opacity:.42; cursor:not-allowed; }
+.mtlHostWindow :focus-visible { outline:2px solid #67e8f9; outline-offset:2px; }
+.mtlHostColumns { display:grid; grid-template-columns:minmax(250px,.85fr) minmax(0,1.5fr); gap:18px; }
+.mtlHostColumns > section { min-width:0; padding:14px; border:1px solid #33465a; border-radius:10px; background:#0d1722; }
+#mtlHostStatus { margin:0; }
+#mtlHostStatus > div { display:grid; grid-template-columns:1fr 1fr; gap:12px; padding:8px 0; border-bottom:1px solid #27384a; font-size:13px; }
+#mtlHostStatus dt { color:#a7bacd; }
+#mtlHostStatus dd { margin:0; overflow-wrap:anywhere; }
+.mtlHostTable { overflow:auto; margin:12px 0; }
+.mtlHostTable table { width:100%; border-collapse:collapse; font-size:12px; }
+.mtlHostTable th, .mtlHostTable td { padding:9px 6px; border:1px solid #364a60; text-align:center; white-space:nowrap; }
+.mtlHostTable thead { background:#21394e; }
+.mtlHostNote { color:#9fb3c8; font-size:12px; }
+#mtlHostFeedback { padding:10px 12px; background:#1c3042; border-left:3px solid #6ecfe0; border-radius:4px; }
+#mtlHostFeedback.success { border-color:#4ade80; }
+#mtlHostFeedback.failure { border-color:#fb923c; }
+.mtlHostMessage { margin:14px 0 8px; }
+#mtlHostHistory { max-height:160px; overflow:auto; padding-left:22px; font-size:12px; line-height:1.8; }
+#mtlHostHistory time { color:#8edbe7; }
+@media(max-width:760px) { #mtlAdmin { padding:6px; } .mtlHostColumns { grid-template-columns:1fr; } .mtlHostBody { padding:12px; } .mtlHostWindow header { padding:12px; } }
