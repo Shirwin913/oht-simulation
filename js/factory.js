@@ -125,9 +125,9 @@ function makeMachine(seg, dc, name) {
   machines.push(m);
 }
 
-// NTB 外觀：本機有使用者的 NTB 模型（models_local/ntb_station.glb，不進 git，因為 repo 是公開的）就用模型，加上氣動窗門；
-//   沒有（例如 GitHub Pages）就用程式畫的版本。模型裡兩格台面中心距約 0.84 m，所以用模型時兩個 Port 在 ±0.42
-const NTB_GLB_URL = 'models_local/ntb_station.glb';
+// NTB 外觀：有使用者的 NTB 模型（models/ntb_station.glb，跟著 repo 一起上 GitHub Pages）就用模型，加上氣動窗門；
+//   模型載不到（例如直接開本機的 index.html，file:// 不能讀檔）就用程式畫的版本。模型裡兩格台面中心距約 0.84 m，所以用模型時兩個 Port 在 ±0.42
+const NTB_GLB_URL = 'models/ntb_station.glb';
 const NTB_GLB = (() => { if (location.protocol === 'file:') return false; try { const x = new XMLHttpRequest(); x.open('HEAD', NTB_GLB_URL, false); x.send(); return x.status === 200; } catch (e) { return false; } })();
 const NTB_LX = NTB_GLB ? .42 : .95;
 // 整座 NTB（台體、玻璃、窗門、燈塔、操作面板）等比例放大；Port 位置、台面高度跟著乘上去，天車才會放在放大後的台面上
