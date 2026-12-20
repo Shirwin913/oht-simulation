@@ -1647,29 +1647,37 @@ function makeMachine(seg, dc, name) {
 const NTB_GLB_URL = 'models_local/ntb_station.glb';
 const NTB_GLB = (() => { if (location.protocol === 'file:') return false; try { const x = new XMLHttpRequest(); x.open('HEAD', NTB_GLB_URL, false); x.send(); return x.status === 200; } catch (e) { return false; } })();
 const NTB_LX = NTB_GLB ? .42 : .95;
+// 整座 NTB（台體、玻璃、窗門、燈塔、操作面板）等比例放大；Port 位置、台面高度跟著乘上去，天車才會放在放大後的台面上
+const NTB_SCALE = 1.3, NTB_SCALE_Y = 1.1;   // 寬、深放大 1.3 倍；高度只放大 1.1 倍（台面 1.12 m），不要太高
 // ---------- NTB：地面人員投取貨站，一區一站、每站兩個 Port ----------
 const ntbs = [], ntbZones = new Set();
 function makeNtb(seg, dc, zone) {
   const stationNo = ntbs.length + 1, name = `NTB${String(stationNo).padStart(2,'0')}`, owner = {type:'ntb', name, ports:[], zone}, g = groupAt(seg, dc);
   owner.x = g.position.x; owner.z = g.position.z;
+  // NTB 外觀都放在 vg 底下（放大 NTB_SCALE 倍、以地板為基準）；鐵架和名牌留在 g（不放大）
+  const vg = new THREE.Group(); vg.scale.set(NTB_SCALE, NTB_SCALE_Y, NTB_SCALE); g.add(vg); g.updateMatrixWorld(true);
   // NTB 直接安裝於原地板；無獨立操作台、無黃色地板或大型背板。
   [-NTB_LX,NTB_LX].forEach((lx,i) => {
     const moduleId = `M${String((stationNo-1)*2+i+1).padStart(2,'0')}`;
-    const p = addPort(seg, dc+lx, 0, PORT_TOP, owner, `${name}-${moduleId}`, -1, portMesh(g,lx,1,undefined,false,NTB_GLB));   // NTB 不裝 E84 光通訊器（PIO）外觀
+    const p = addPort(seg, dc+lx*NTB_SCALE, 0, PORT_TOP*NTB_SCALE_Y, owner, `${name}-${moduleId}`, -1, portMesh(vg,lx,1,undefined,false,NTB_GLB));   // NTB 不裝 E84 光通訊器（PIO）外觀
     p.moduleId = moduleId; p.ntbDirection = i === 0 ? 'in' : 'out';
-    const tag = makeLabel(`${moduleId} ${i === 0 ? '投貨' : '取貨'}`, {scale:.55}); tag.position.set(lx,2.6,.5); g.add(tag); labels.push(tag);   // 高過燈塔與玻璃罩頂
+    const tag = makeLabel(`${moduleId} ${i === 0 ? '投貨' : '取貨'}`, {scale:.55}); tag.position.set(lx*NTB_SCALE,2.6*NTB_SCALE_Y,.5*NTB_SCALE); g.add(tag); labels.push(tag);   // 高過燈塔與玻璃罩頂
   });
-  const lb = makeLabel(name + ' 投取貨站', {scale:1.0}); lb.position.set(0,3.2,-1.1); g.add(lb); labels.push(lb);
+  const lb = makeLabel(name + ' 投取貨站', {scale:1.0}); lb.position.set(0,3.2*NTB_SCALE_Y,-1.1); g.add(lb); labels.push(lb);
   const metal = mat(0xa8b4bf, {metalness:.6, roughness:.35});
-  const piece = (w,h,d,x,y,z,material=metal,parent=g) => { const mesh = new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material); mesh.position.set(x,y,z); parent.add(mesh); return mesh; };
+  const piece = (w,h,d,x,y,z,material=metal,parent=vg) => { const mesh = new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material); mesh.position.set(x,y,z); parent.add(mesh); return mesh; };
   if (NTB_GLB) {
     // 使用者的模型（載入後由 ntb.js 掛到 owner.glbHolder 底下）＋氣動窗門：窗片在台體前面那一圈光幕後面，下降時收進台體
-    owner.glbHolder = new THREE.Group(); g.add(owner.glbHolder);
+    owner.glbHolder = new THREE.Group(); vg.add(owner.glbHolder);
     const acrylicG = new THREE.MeshStandardMaterial({color:0xbceafa, transparent:true, opacity:.25, roughness:.18, metalness:0, depthWrite:false, side:THREE.DoubleSide});
     const doorFrame = mat(0x9aa3ab, {metalness:.6, roughness:.35});
+    // 固定玻璃：模型上半部鋁框（x -0.86..0.85、z -0.35..0.41、台面 1.0 到頂框 1.94）的後面、兩側和兩格之間的隔板；頂部留空讓天車吊下來
+    const GX0 = -.852, GX1 = .84, GZ0 = -.345, GZ1 = .405, GY0 = 1.0, GY1 = 1.93;
+    piece(GX1-GX0, GY1-GY0, .012, (GX0+GX1)/2, (GY0+GY1)/2, GZ0, acrylicG);
+    [GX0, 0, GX1].forEach(x => piece(.012, GY1-GY0, GZ1-GZ0, x, (GY0+GY1)/2, (GZ0+GZ1)/2, acrylicG));
     owner.ports.forEach((p,i) => {
       const lx = i ? NTB_LX : -NTB_LX;
-      const door = new THREE.Group(); door.position.set(lx,0,LC_Z-.035); g.add(door);
+      const door = new THREE.Group(); door.position.set(lx,0,LC_Z-.035); vg.add(door);
       const pane = new THREE.Mesh(new THREE.BoxGeometry(.74,.86,.02), acrylicG); pane.position.set(0,1.46,0); door.add(pane);
       [[0,1.895,.76,.035],[0,1.035,.76,.03]].forEach(([x,y,w,h]) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w,h,.035), doorFrame); b.position.set(x,y,0); door.add(b); });   // 窗框上下緣
       [-.375,.375].forEach(x => { const b = new THREE.Mesh(new THREE.BoxGeometry(.02,.86,.03), doorFrame); b.position.set(x,1.46,0); door.add(b); });
@@ -1701,7 +1709,7 @@ function makeNtb(seg, dc, zone) {
     [0xf2f2f2, 0xf2f2f2, 0x3b82f6, 0xf59e0b, 0x22c55e, 0x22c55e].forEach((c,k) => piece(.04,.03,.01,lx-.3+k*.065,.86,LC_Z+.092,mat(c,{emissive:c,emissiveIntensity:.35})));
     // 前緣燈條：窗門全開時亮綠燈
     const led = piece(.78,.01,.018,lx,1.025,.4,new THREE.MeshStandardMaterial({color:0x0f3a1c, emissive:0x22ff66, emissiveIntensity:0}));
-    const door = new THREE.Group(); door.position.set(lx,0,LC_Z); g.add(door);
+    const door = new THREE.Group(); door.position.set(lx,0,LC_Z); vg.add(door);
     piece(.79,.82,.025,0,1.425,0,acrylic,door);
     piece(.81,.035,.04,0,1.84,0,metal,door);
     p.gate = 0; p.gateAccess = false; p.gateMesh = door; p.ntbLed = led;
@@ -1711,18 +1719,18 @@ function makeNtb(seg, dc, zone) {
   piece(.32, .05, .05, -HW - .14, 1.5, pz, frameM);                                   // 支架
   piece(.5, .62, .12, px, 1.5, pz, bodyM);
   piece(.34, .24, .01, px, 1.6, pz + .065, mat(0x1c3b5a, {emissive:0x1c4f86, emissiveIntensity:.6}));   // 觸控螢幕
-  const emo = new THREE.Mesh(new THREE.CylinderGeometry(.045,.045,.04,16), mat(0xd02020)); emo.rotation.x = Math.PI/2; emo.position.set(px - .15, 1.33, pz + .08); g.add(emo);
+  const emo = new THREE.Mesh(new THREE.CylinderGeometry(.045,.045,.04,16), mat(0xd02020)); emo.rotation.x = Math.PI/2; emo.position.set(px - .15, 1.33, pz + .08); vg.add(emo);
   piece(.11, .11, .01, px - .15, 1.33, pz + .062, mat(0xf5c518));                    // EMO 黃色底牌
   [-.02, .06, .14].forEach(x => piece(.045, .045, .02, px + x, 1.33, pz + .07, mat(0x1f2937)));   // 按鍵
   piece(.09, .025, .01, px + .06, 1.42, pz + .062, mat(0xf2f2f2));                    // 標示牌
   [[0x222222,.10],[0xd62828,.07],[0xf59e0b,.07],[0x22c55e,.07],[0x3b82f6,.07]].reduce((y,[c,h]) => {   // 燈塔：底座＋紅黃綠藍
-    const t = new THREE.Mesh(new THREE.CylinderGeometry(.04,.04,h,16), mat(c, c === 0x222222 ? {} : {emissive:c, emissiveIntensity:.25})); t.position.set(px + .17, y + h/2, pz); g.add(t); return y + h;
+    const t = new THREE.Mesh(new THREE.CylinderGeometry(.04,.04,h,16), mat(c, c === 0x222222 ? {} : {emissive:c, emissiveIntensity:.25})); t.position.set(px + .17, y + h/2, pz); vg.add(t); return y + h;
   }, 1.81);
   }
   // 鐵架：兩層、每層三格，放在投取貨站外側的人員區。
   owner.rack = [];
-  [-1.45,1.45].forEach(x => [-3.85,-2.95].forEach(z => piece(.06,2.55,.06,x,1.275,z)));
-  [.65,1.65,2.55].forEach(y => piece(3,.06,1.0,0,y,-3.4));
+  [-1.45,1.45].forEach(x => [-3.85,-2.95].forEach(z => piece(.06,2.55,.06,x,1.275,z,metal,g)));
+  [.65,1.65,2.55].forEach(y => piece(3,.06,1.0,0,y,-3.4,metal,g));
   const frame = frameAt(seg,dc);
   [.68,1.68].forEach(top => [-1.0,0,1.0].forEach(x => {   // 每層三格（FOUP 約 0.65 m 寬，間距 1 m）
     owner.rack.push({name:`${name}-R${owner.rack.length+1}`, top, x:frame.x+x*frame.tx-3.4*frame.nx, z:frame.z+x*frame.tz-3.4*frame.nz, rot:owner.ports[0].rot, foup:null});
@@ -2204,7 +2212,7 @@ const FG = (() => {
     shellAll: shellB.geometry(), solid: solidLo, solidHi, details: detailB.geometry(), doorTrim: doorB.geometry(),
     doorMat: new THREE.MeshStandardMaterial({map:doorTex,transparent:true,opacity:.78,roughness:.28,depthWrite:false}),
     shellMat: new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, emissive: 0x3d0d00, emissiveIntensity: 0.10, roughness: 0.19,
-      metalness: 0, transparent: true, opacity: 0.38, depthWrite: false, side: THREE.DoubleSide }),
+      metalness: 0, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }),
     solidMat: vcMat({ metalness: 0.22, roughness: .48 }), tagGeo: new THREE.BoxGeometry(0.1, 0.012, 0.1),
     wafer: new THREE.CylinderGeometry(0.235, 0.235, 0.36, 40),
     waferMat: new THREE.MeshStandardMaterial({ map: waferTex, metalness: 0.55, roughness: 0.35 }),
@@ -2378,27 +2386,122 @@ function useModelFoup(gltf) {
   };
   const flange = part(tri.flange); flange.computeBoundingBox();
   const fcx = (flange.boundingBox.min.x + flange.boundingBox.max.x) / 2, fcz = (flange.boundingBox.min.z + flange.boundingBox.max.z) / 2;
-  flange.translate(-fcx, 0, -fcz);                                       // 模型的 flange 偏門那側約 5 cm，移到正中間才對得到天車夾爪
+  // 模型的 flange 偏門那側約 5 cm，移到正中間才對得到天車夾爪。頂板照模型大小（0.28×0.257、y 0.664～0.686）重做成圓角＋圓邊，中間一個凹孔
+  const FW = .28, FD = .257, FB0 = .664, FT = .686, BV = .004;
+  const fShape = foupShape(FW - 2 * BV, FD - 2 * BV, .03, .03);
+  fShape.holes.push(new THREE.Path().absarc(0, 0, .026, 0, Math.PI * 2, true));
+  const flangeGeo = new THREE.ExtrudeGeometry(fShape, { depth: FT - FB0 - 2 * BV, bevelEnabled: true, bevelThickness: BV, bevelSize: BV, bevelSegments: 3, curveSegments: 16 });
+  flangeGeo.rotateX(-Math.PI / 2); flangeGeo.translate(0, FB0 + BV, 0);
   const solid = makeBatch();
   solid.add(part(tri.base), 0x303438, null, 0, 0, 0);                    // 底座照模型原樣（2.1 cm 厚）；Port 上的定位 pin 已縮到 1.4 cm 高，藏得進底座下面
-  solid.add(flange, 0x6e757a, null, 0, 0, 0);
+  solid.add(flangeGeo, 0x6e757a, null, 0, 0, 0);
+  solid.add(new THREE.CylinderGeometry(.03, .03, .004, 24), 0x4a5056, null, 0, .672, 0);   // 凹孔底
   body.traverse(o => {                                                   // 側邊握把與上面的小螺絲
     if (o === body || !o.isMesh) return;
     const g = o.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(fit, local(o)));
     solid.add(g, /pCube/.test(o.name) ? 0x25292c : 0x4a4a4a, null, 0, 0, 0);
   });
-  const shell = makeBatch(); shell.add(part(tri.shell), 0xff5708, null, 0, 0, 0);
+  // 頂板下面四根支撐柱（外殼頂面 y=0.635 以上的部分）跟著頂板一起移到正中間，柱子才會頂在頂板四個角下面
+  const shellPart = part(tri.shell);
+  //   柱子底下各有一片貼在外殼頂面的圓形底墊（y=0.635），也要一起搬，不然原位會留下一個圓圈
+  { const a = shellPart.attributes.position, posts = [];
+    for (let i = 0; i < a.count; i++) if (a.getY(i) > .672 && Math.abs(a.getX(i) - fcx) < .16 && Math.abs(a.getZ(i) - fcz) < .15) {   // 柱頂的點 → 四根柱子的中心
+      const x = a.getX(i), z = a.getZ(i); let c = posts.find(c => Math.hypot(c.x - x, c.z - z) < .06);
+      if (!c) posts.push(c = { x, z, sx: 0, sz: 0, n: 0 }); c.sx += x; c.sz += z; c.n++; c.x = c.sx / c.n; c.z = c.sz / c.n;
+    }
+    const near = (x, z) => posts.some(c => Math.hypot(c.x - x, c.z - z) < .07);
+    for (let t = 0; t < a.count; t += 3) {
+      let ymin = 9, all = true; for (let j = 0; j < 3; j++) { ymin = Math.min(ymin, a.getY(t + j)); all = all && near(a.getX(t + j), a.getZ(t + j)); }
+      if (ymin >= .634 && all) for (let j = 0; j < 3; j++) a.setXYZ(t + j, a.getX(t + j) - fcx, a.getY(t + j), a.getZ(t + j) - fcz);
+    } }
+  const shell = makeBatch(); shell.add(shellPart, 0xff5708, null, 0, 0, 0);
   const solidGeo = solid.geometry(), shellGeo = shell.geometry();
   // 前門框：模型的框正面在 x=0.351，FOUP 對接（往機台前移 0.245 m）後會插進 Load Port 面板 2.6 cm。
   //   面板正面在 FOUP 座標 x=0.332，把 x>0.29 這一段（前門框、底座前緣）壓薄到正面 x=0.330，對接後剛好貼著面板、留 2 mm
   const FR0 = 0.29, FR1 = 0.330, FRM = 0.351;
   [solidGeo, shellGeo].forEach(g => { const a = g.attributes.position;
     for (let i = 0; i < a.count; i++) { const x = a.getX(i); if (x > FR0) a.setX(i, FR0 + (x - FR0) * (FR1 - FR0) / (FRM - FR0)); } });
+  // 模型自己的門板（外殼前面 x≈0.323 那一片平板，含兩個門鎖凸點）拿掉，換成模擬的橘色門板：
+  //   門框開口是 z -0.338～0.328、y 0.035～0.66（四周 x 0.296～0.330 那一圈框留著）；拿掉後開門時才看得到裡面
+  const DZ = -.005, DY = .3475, DW = .66, DH = .62;
+  //   只拿 x 0.315～0.326 的三角形（門板在 0.323、門鎖凸點 0.318）；前框正面在 x=0.330，轉角的三角形重心可能落在開口範圍內，不能一起拿掉
+  const keepTri = (a, t) => { let cx = 0, cy = 0, cz = 0, xmin = 1, xmax = 0;
+    for (let j = 0; j < 3; j++) { const x = a.getX(t + j); cx += x / 3; cy += a.getY(t + j) / 3; cz += a.getZ(t + j) / 3; xmin = Math.min(xmin, x); xmax = Math.max(xmax, x); }
+    return !(xmin > .315 && xmax < .326 && Math.abs(cz - DZ) < .325 && cy > .045 && cy < .655); };
+  const pick = (test, geo = shellGeo) => { const src = geo.attributes, keep = [];
+    for (let t = 0; t < src.position.count; t += 3) if (test(src.position, t)) keep.push(t);
+    const g = new THREE.BufferGeometry();
+    Object.keys(src).forEach(k => { const s = src[k], d = new Float32Array(keep.length * 3 * s.itemSize);
+      keep.forEach((t, n) => d.set(s.array.subarray(t * s.itemSize, (t + 3) * s.itemSize), n * 3 * s.itemSize));
+      g.setAttribute(k, new THREE.BufferAttribute(d, s.itemSize)); });
+    return g; };
+  // 前門框（x>0.29 那一圈）另外拿出來，用比較不透明的材質，看得出框的輪廓
+  const isRim = (a, t) => (a.getX(t) + a.getX(t + 1) + a.getX(t + 2)) / 3 > .29;
+  const shellCut = pick((a, t) => keepTri(a, t) && !isRim(a, t)), rimGeo = pick((a, t) => keepTri(a, t) && isRim(a, t));
+  // 模型外殼底部在 y=0.060，底座板頂面在 0.021，中間空 4 cm 看起來像浮在底座上；把外殼 0.06～0.15 這段往下拉到底座頂面
+  { const SB = .060, ST = .15, BT = .021, a = shellCut.attributes.position;
+    for (let i = 0; i < a.count; i++) { const y = a.getY(i); if (y < ST) a.setY(i, BT + (Math.max(y, SB) - SB) * (ST - BT) / (ST - SB)); }
+    // 底座前緣有幾片三角形一角接在原本外殼底部（y≈0.06），外殼拉下來後會變成翹起來的尖角；那幾個點一起拉下來
+    const s = solidGeo.attributes.position, c = solidGeo.attributes.color, br = new THREE.Color(0x303438).r;
+    for (let i = 0; i < s.count; i++) { const y = s.getY(i); if (y >= .058 && y < ST && Math.abs(c.getX(i) - br) < .01) s.setY(i, BT + (Math.max(y, SB) - SB) * (ST - BT) / (ST - SB)); }
+    // 底座圓角的法線改成平滑：同一個位置、面方向相差 60° 以內的三角形法線取平均，圓角邊緣才不會一格一格的
+    const n = solidGeo.attributes.normal, fn = [], groups = new Map(), A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3();
+    for (let t = 0; t < s.count; t += 3) {
+      A.fromBufferAttribute(s, t); B.fromBufferAttribute(s, t + 1); C.fromBufferAttribute(s, t + 2);
+      const f = B.sub(A).cross(C.sub(A)).normalize().clone();
+      if (f.dot(A.fromBufferAttribute(n, t)) < 0) f.negate();             // 跟模型原本的法線同一側
+      fn.push(f, f, f);
+    }
+    for (let i = 0; i < s.count; i++) if (Math.abs(c.getX(i) - br) < .01) {
+      const k = `${s.getX(i).toFixed(4)},${s.getY(i).toFixed(4)},${s.getZ(i).toFixed(4)}`;
+      (groups.get(k) || groups.set(k, []).get(k)).push(i);
+    }
+    for (const list of groups.values()) for (const i of list) {
+      const sum = new THREE.Vector3(); for (const j of list) if (fn[i].dot(fn[j]) > .5) sum.add(fn[j]);
+      sum.normalize(); n.setXYZ(i, sum.x, sum.y, sum.z);
+    } }
+  // 前門框最下面那段（底座前緣往上翹的部分，x>0.29、高過底座板）在模型裡屬於底座、是深灰色；改到橘色前框裡，整圈框同一個顏色
+  const lipBr = new THREE.Color(0x303438).r;
+  const isLip = (a, t) => { const c = solidGeo.attributes.color; if (Math.abs(c.getX(t) - lipBr) > .01) return false;
+    let cx = 0, ymax = 0; for (let j = 0; j < 3; j++) { cx += a.getX(t + j) / 3; ymax = Math.max(ymax, a.getY(t + j)); }
+    return cx > .29 && ymax > .0225; };
+  const lip = pick(isLip, solidGeo), solidMain = pick((a, t) => !isLip(a, t), solidGeo);
+  { const orange = new THREE.Color(0xff5708), c = lip.attributes.color; for (let i = 0; i < c.count; i++) c.setXYZ(i, orange.r, orange.g, orange.b);
+    // 前框只畫正面，三角形的頂點順序要跟法線同一側，不然會被剔掉
+    const p = lip.attributes.position, nn = lip.attributes.normal, A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), N = new THREE.Vector3();
+    for (let t = 0; t < p.count; t += 3) {
+      A.fromBufferAttribute(p, t); B.fromBufferAttribute(p, t + 1); C.fromBufferAttribute(p, t + 2);
+      N.fromBufferAttribute(nn, t).add(C.clone().set(nn.getX(t + 1), nn.getY(t + 1), nn.getZ(t + 1))).add(C.clone().set(nn.getX(t + 2), nn.getY(t + 2), nn.getZ(t + 2)));
+      if (B.clone().sub(A).cross(C.clone().sub(A)).dot(N) < 0) [p, nn].forEach(at => { const x = at.getX(t + 1), y = at.getY(t + 1), z = at.getZ(t + 1);
+        at.setXYZ(t + 1, at.getX(t + 2), at.getY(t + 2), at.getZ(t + 2)); at.setXYZ(t + 2, x, y, z); });
+    } }
+  const rimAll = new THREE.BufferGeometry();
+  ['position', 'normal', 'color'].forEach(k => { const a = rimGeo.attributes[k].array, b = lip.attributes[k].array, d = new Float32Array(a.length + b.length);
+    d.set(a); d.set(b, a.length); rimAll.setAttribute(k, new THREE.BufferAttribute(d, 3)); });
+  // 門板與黑色密封框照開口大小重做，四角都是大圓角；門板 x 0.303～0.329 退在密封框（x 0.318～0.332）裡面，黑框才看得到；對接時框正面貼著 Load Port 面板（x 0.332）
+  const RO = .065, RI = .045, CS = 20;
+  const trimShape = foupShape(DW, DH, RO, RO);
+  trimShape.holes.push(new THREE.Path(foupShape(DW - .05, DH - .05, RI, RI).getPoints(CS).reverse()));
+  const trim = new THREE.ExtrudeGeometry(trimShape, { depth: .014, bevelEnabled: false, curveSegments: CS });
+  trim.rotateY(Math.PI / 2); trim.translate(.318, DY, DZ);
+  const trimB = makeBatch(); trimB.add(trim, 0x302c28, null, 0, 0, 0);
+  // 門板也做成圓角（不然方角會從黑框圓角外面露出來）；貼圖 UV 依門板位置重算：u 從 +z 到 -z、v 從下到上，跟原本方塊門板一樣
+  const doorGeo = new THREE.ExtrudeGeometry(foupShape(DW - .012, DH - .012, RO - .006, RO - .006), { depth: .026, bevelEnabled: false, curveSegments: CS });
+  doorGeo.rotateY(Math.PI / 2); doorGeo.translate(-.013, 0, 0);
+  { const a = doorGeo.attributes.position, uv = doorGeo.attributes.uv;
+    for (let i = 0; i < a.count; i++) uv.setXY(i, (DW / 2 - a.getZ(i)) / DW, (a.getY(i) + DH / 2) / DH); }
   const swap = (im, g) => { im.geometry.dispose(); im.geometry = g; };
-  swap(FB.parts[0].im, solidGeo); swap(FB.parts[4].im, shellGeo);
-  swap(waferDetail.solidHi, solidGeo); swap(waferDetail.details, new THREE.BufferGeometry());   // 原本握把上的防滑凸點、內部晶圓槽是照舊外形擺的，不用
+  swap(FB.parts[0].im, solidMain); swap(FB.parts[4].im, shellCut);
+  swap(FB.parts[5].im, doorGeo); swap(FB.parts[6].im, trimB.geometry());
+  { const im = new THREE.InstancedMesh(rimAll, Object.assign(FG.shellMat.clone(), { opacity: .78, side: THREE.FrontSide, depthWrite: true }), FOUP_MAX);
+    im.frustumCulled = false; im.count = 0; im.renderOrder = 3; scene.add(im);   // 只畫正面、寫深度：框的內外兩層不會互相疊來疊去造成一塊深一塊淺
+    FB.parts.push({ im, local: new THREE.Matrix4() }); }
+  swap(waferDetail.solidHi, solidMain); swap(waferDetail.details, new THREE.BufferGeometry());   // 原本握把上的防滑凸點、內部晶圓槽是照舊外形擺的，不用
   FB.parts[3].local.setPosition(-.20, .662, 0);                          // 批號色標貼在模型外殼頂面
-  [2, 5, 6].forEach(i => FB.parts[i].local.elements[12] -= .016);        // 條碼、門板、門框往後 1.6 cm，門板正面（x≈0.332）跟壓薄後的前門框齊平  for (const f of FB.foups.values()) if (f.worldMatrix) setFoupMatrix(f, f.worldMatrix);
+  FB.parts[5].local.setPosition(.316, DY, DZ);
+  FB.parts[6].local.identity();
+  FB.parts[2].local.setPosition(.3305, DY, DZ);                          // 條碼貼在門板正面中間
+  for (const f of FB.foups.values()) if (f.worldMatrix) setFoupMatrix(f, f.worldMatrix);
   return true;
 }
 // FOUP 遠近分級：離鏡頭超過 FOUP_FAR[畫質] 公尺就換成簡化外形（前後留 4 m 緩衝，在交界附近才不會一直換來換去）
@@ -3763,6 +3866,7 @@ const curtainBeams = new Map();
 function curtainFx(port, on) {
   if (on && !curtainBeams.has(port)) {
     const g = groupAt(port.seg, port.d), m = mat(0xff2020, { emissive: 0xff2020, emissiveIntensity: 2 });
+    if (port.owner.type === 'ntb') g.scale.set(NTB_SCALE, NTB_SCALE_Y, NTB_SCALE);   // NTB 外觀放大了，光束位置跟著放大
     for (let k = 0; k < 6; k++) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.012, 0.012), m); b.position.set(0, 1.12 + k * 0.13, LC_Z); g.add(b); }
     curtainBeams.set(port, { g, m });
   }
@@ -6058,7 +6162,7 @@ function walkObstacles() {
   const list = [];
   const box = (seg, dc, along, n0, n1) => { const f = frameAt(seg, dc); list.push({ x: f.x, z: f.z, tx: f.tx, tz: f.tz, nx: f.nx, nz: f.nz, along, n0, n1 }); };
   machines.forEach(m => { const dc = m.ports.reduce((a, p) => a + p.d, 0) / m.ports.length; box(m.seg, dc, MACH_W / 2 + 0.1, -(MACH_F + MACH_D + 0.1), 0.5); });
-  ntbs.forEach(o => { const dc = o.ports.reduce((a, p) => a + p.d, 0) / o.ports.length; box(o.ports[0].seg, dc, 1.95, -3.95, 0.6); });   // 含左側操作面板
+  ntbs.forEach(o => { const dc = o.ports.reduce((a, p) => a + p.d, 0) / o.ports.length; box(o.ports[0].seg, dc, 1.95 * NTB_SCALE, -3.95, 0.6 * NTB_SCALE); });   // 含左側操作面板（NTB 外觀放大 NTB_SCALE 倍）
   return list;
 }
 function walkBlocked(x, z, r = 0.3) {

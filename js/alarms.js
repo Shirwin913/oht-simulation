@@ -167,6 +167,7 @@ const curtainBeams = new Map();
 function curtainFx(port, on) {
   if (on && !curtainBeams.has(port)) {
     const g = groupAt(port.seg, port.d), m = mat(0xff2020, { emissive: 0xff2020, emissiveIntensity: 2 });
+    if (port.owner.type === 'ntb') g.scale.set(NTB_SCALE, NTB_SCALE_Y, NTB_SCALE);   // NTB 外觀放大了，光束位置跟著放大
     for (let k = 0; k < 6; k++) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.012, 0.012), m); b.position.set(0, 1.12 + k * 0.13, LC_Z); g.add(b); }
     curtainBeams.set(port, { g, m });
   }
