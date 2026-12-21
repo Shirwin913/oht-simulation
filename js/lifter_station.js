@@ -1,7 +1,7 @@
-// lifter_station.js — 把 lifter.html 那座跨樓層 Lifter 放進主場景（A→C 連接線西側那片空地）
+// lifter_station.js — 把 lifter.html 那座跨樓層 Lifter 放進主場景（A→C 連接線西側的迴轉支線上，軌道在 network.js 的 linkWithSpur）
 //   外觀和機構動作直接用 js/lifter3d.js（嵌入模式：畫進 LIFTER_EMBED.root，不建自己的畫布），這裡負責：
 //   ・擺位置：lifter3d 的尺寸是配合縮小 K 倍的天車／FOUP 畫的，放大 1/K 倍才跟主模擬一樣大；
-//     6F 的天車軌道（區域 x 方向、z = PZ）對準主場景的連接線，主模擬的地板＝6F 樓板
+//     6F 的天車軌道（區域 x 方向、z = PZ）對準迴轉支線往北那段直線，行進方向跟 lifter.html 一樣；主模擬的地板＝6F 樓板
 //   ・兩個 Port 接進主模擬：6F 的 C1（天車放貨 → 送上 8F）、6F 的 B1（8F 送下來的貨 → 天車取走），取放都要 E84 交握
 //   ・叫貨：每隔一段時間從儲格叫一個 FOUP 送上樓；也每隔一段時間從 8F 送一個 FOUP 下來（之後跟 NTB 投貨一樣派車）
 //   載入順序：lifter_station.js（設定 LIFTER_EMBED）→ lifter3d.js（建模型）→ factory.js 呼叫 makeLifterStation()
@@ -10,16 +10,15 @@ const LIFTER_K = 0.56;                                   // 跟 js/lifter_models
 const LIFTER_CEIL = 10.5;
 window.LIFTER_EMBED = { root: new THREE.Group(), floor: 6, upper: 8, K: LIFTER_K, railY: H, ceilY: LIFTER_CEIL };
 const lifters = [];
-const LFT = { z0: 10, outEvery: 80, inEvery: 95, auto: true };   // z0：井道中心的世界 z；平均每隔幾秒叫貨上樓／送貨下來；auto：自動叫貨（「系統功能」可關）
+const LFT = { z0: 2, outEvery: 80, inEvery: 95, auto: true };   // z0：井道中心的世界 z；平均每隔幾秒叫貨上樓／送貨下來；auto：自動叫貨（「系統功能」可關）
 const lftHide = new THREE.Matrix4(); lftHide.elements.fill(0);   // elements[15]=0：FOUP 不畫（foup.js 當成隱藏）
 
 function makeLifterStation() {
   const E = window.LIFTER_EMBED, api = E.api;
   if (!api) return;                                       // lifter3d.js 沒載入
-  const link = links.find(l => l.kind === 'south' && /^A→C/.test(l.name)) || links.find(l => l.kind === 'south');
-  if (!link) return;
-  const seg = link.seg, S = 1 / LIFTER_K, G = api.geo, X0 = seg.at(seg.len / 2)[0];
-  // 區域 → 世界：轉 90°（區域 x → 世界 -z、區域 z → 世界 +x），放大 S 倍；區域 z = PZ 落在連接線上，
+  if (!lifterSpur) return;                                // 沒有迴轉支線（network.js）
+  const seg = lifterSpur.seg, S = 1 / LIFTER_K, G = api.geo, X0 = lifterSpur.x;
+  // 區域 → 世界：轉 90°（區域 x → 世界 -z、區域 z → 世界 +x），放大 S 倍；區域 z = PZ 落在支線往北那段直線上，
   //   高度讓 6F 的天車軌道（RAIL_Y）對準主場景的軌道（H）：輸送帶頂面離軌道的距離跟 lifter.html 一樣，天車才不會掃到平台上的 FOUP
   //   （6F 樓板因此在主場景地板下面一點點，看不到）
   const root = E.root, oy = H - S * (G.base(G.F0) + G.RAIL_Y);
@@ -42,7 +41,7 @@ function makeLifterStation() {
   lifterSetSolid(lifterSolid);
   const owner = { type: 'lifter', name: 'LFT01', ports: [], x: X0 - S * G.PZ, z: LFT.z0, seg };
   const top = H - S * (G.RAIL_Y - G.CV_TOP), rot = Math.PI / 2 + G.FOUP_R;
-  const dAt = z => { let best = 0, e0 = Infinity; for (let d = 0; d <= seg.len; d += 0.01) { const e = Math.abs(seg.at(d)[1] - z); if (e < e0) { e0 = e; best = d; } } return best; };
+  const dAt = z => { let best = 0, e0 = Infinity; for (let d = 0; d <= seg.len; d += 0.01) { const e = Math.hypot(seg.at(d)[0] - X0, seg.at(d)[1] - z); if (e < e0) { e0 = e; best = d; } } return best; };
   const mk = (lx, name, dir) => {
     const z = LFT.z0 - S * lx;
     const p = addPort(seg, dAt(z), 0, top, owner, `${owner.name}-${name}`, -1, portLeds.add(scene, X0 + 0.62, top - 0.28, z));   // 狀態燈條：輸送帶外側

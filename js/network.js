@@ -146,7 +146,28 @@ const LIFTERS = bays.filter(b => b.maint).map((b, i) => ({ no: i + 1, name: `維
   d: Math.PI / 2 * BAY_R + (b.len - MAIN_R - BAY_R) / 2, lat: 0, top: 0, busy: null, rail: 0 }));
 const onLifter = (sg, d, r) => LIFTERS.some(L => L.seg === sg && Math.abs(d - L.d) < r);
 crosses.forEach(c => { c.seg = newSeg(chain([arc(c.x, c.zc, MAIN_R, -Math.PI / 2, Math.PI / 2)]), c.branchNode, c.mergeNode, 'cross', `${c.zone.name} 區捷徑`); c.seg.zone = c.zone; });
-links.forEach(l => { l.seg = newSeg(l.path, l.from, l.to, 'link', l.name); });
+// 跨樓層 Lifter 的迴轉支線：跟 A→C 連接線合成一個橢圓。天車在南端分岔、迴轉 180° 往北經過 Lifter 的 B1、C1，
+//   再從北端迴轉 180° 匯流回連接線。取放貨的車停在支線上，不擋連接線。
+//   匯流點在分岔點上游，所以要回頭再進一次 Lifter 繞一圈橢圓就到；共用那段（zIn - zTop）要夠長，出來的車才來得及換手直行
+const LIFTER_SPUR = { r: 3, zIn: 5, zTop: -7 };                        // r 兩端半圓半徑、zIn 南端分岔點、zTop 北端匯流點（世界 z）
+let lifterSpur = null;                                                 // { seg, x ＝ 經過 Lifter 那段直線的 x }
+function linkWithSpur(l, x0, zStart) {
+  const { r, zIn, zTop } = LIFTER_SPUR, x1 = x0 - 2 * r;
+  const cut = (a, b) => ({ len: b - a, at: d => l.path.at(a + d), curveAt: d => l.path.curveAt(a + d) });
+  const q = LINK_R * Math.PI / 2, dIn = q + zTop - zStart, dOut = q + zIn - zStart;   // 匯流點、分岔點在原本連接線上的里程
+  const nIn = newNode('Lifter 支線匯流'), nOut = newNode('Lifter 支線分岔');
+  l.seg = newSeg(cut(0, dIn), l.from, nIn, 'link', l.name); l.seg.through = true;   // 匯流點上直行的那條（不裝三角凸塊）
+  newSeg(cut(dIn, dOut), nIn, nOut, 'link', l.name);
+  newSeg(cut(dOut, l.path.len), nOut, l.to, 'link', l.name);             // 直行的要比支線先建（分岔點的預設路線）
+  const seg = newSeg(chain([
+    arc(x0 - r, zIn, r, 0, Math.PI), line(x1, zIn, x1, zTop), arc(x0 - r, zTop, r, Math.PI, 2 * Math.PI),
+  ]), nOut, nIn, 'spur', 'Lifter 迴轉支線');
+  lifterSpur = { seg, x: x1 };
+}
+links.forEach(l => {
+  if (l.name.startsWith('A→C')) linkWithSpur(l, ZONES[0].cx - LINK_X, ZONES[0].zc + MAIN_R + LINK_R);
+  else l.seg = newSeg(l.path, l.from, l.to, 'link', l.name);
+});
 const mainSegs = segs.filter(s => s.kind === 'main');
 const mergeNodes = nodes.filter(n => n.in.length > 1);
 const MAIN_LEN = mainSegs.reduce((a, s) => a + s.len, 0);

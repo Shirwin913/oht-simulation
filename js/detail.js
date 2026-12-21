@@ -194,7 +194,7 @@ function setLpDoor(p, open) {
       guideStrip(main,0,OHT_TRAVEL.guideLength,sd,false);guideStrip(br,0,OHT_TRAVEL.guideLength,sd,true);
     });
   }});
-  nodes.forEach(n=>{if(n.in.length>1)n.in.filter(br=>br.kind!=='main').forEach(br=>wedges.push({sg:br,d:br.len-3.9}));});
+  nodes.forEach(n=>{if(n.in.length>1)n.in.filter(br=>br.kind!=='main'&&!br.through).forEach(br=>wedges.push({sg:br,d:br.len-3.9}));});
   const guideGeo=new THREE.BufferGeometry();guideGeo.setAttribute('position',new THREE.Float32BufferAttribute(guidePos,3));guideGeo.setAttribute('normal',new THREE.Float32BufferAttribute(guideNorm,3));
   const guideMesh=new THREE.Mesh(guideGeo,mat(0xb4bec6,{metalness:.5,roughness:.5,side:THREE.DoubleSide}));scene.add(guideMesh);
   // 三角凸塊：在支線槽內，尖角朝來車；把上手（兩導輪併在中間）撐開成下手

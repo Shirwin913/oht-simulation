@@ -564,7 +564,7 @@
     const oLabel = label('天車', 0.3, '#b9b4ff'); put(oLabel, 0, 0.45, 0, oht);
   }
   const FOUP_SINK = EMB ? 0 : (LM.GRIP_REST - LM.FOUP_OFF) * LM.K;                       // 吊著時 FOUP 底部離軌道中心多少（負值）
-  const FOUP_R = Math.PI / 2;                                                             // 吊著、放在 Port 上的 FOUP 朝向：和主模擬一樣，門朝軌道側面
+  const FOUP_R = Math.PI / 2;                                                           // 吊著、放在 Port 上的 FOUP 朝向：和主模擬一樣，門朝軌道側面
 
   const foup = new THREE.Group(); if (!EMB) scene.add(foup);
   if (!EMB) { const foupM = LM.makeFOUP(); foupM.scale.setScalar(LM.K); foup.add(foupM); }
@@ -745,7 +745,7 @@
     ];
     const tripIn = () => [
       cageTo(FU),                                                       // 車廂停在本層的話，先空車上去
-      ST(0.05, s => { s.foup = { m: 'fork' }; s.fz = 1; s.fy = 0; s.fr = FOUP_R; }),
+      ST(0.05, s => { s.foup = { m: 'fork' }; s.fz = 1; s.fy = 0; s.fr = FOUP_R - RZ; }),   // 上層的轉向機已經轉過淨 90°（C +90、B -90、A +90），下來經 TRA 再轉 RZ，到 B1 剛好是 Port 的朝向
       cageTo(F0), door(F0, 1),
       ST(2, (s, p) => { s.fy = p; }),
       ST(1.3, (s, p) => { s.fz = 1 - p; }),

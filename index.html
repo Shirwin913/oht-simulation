@@ -85,7 +85,7 @@
       <div id="ntbInfo"></div><div class="mut">投貨座（放貨進天車系統）</div><div class="alarmBtns"><button id="ntbOpen">開門允許投貨</button><button id="ntbClose">結束投貨／升門</button><button id="ntbEmpty">投入空 FOUP</button><button id="ntbLoaded">投入有貨 FOUP</button></div><div class="mut">取貨座（從天車系統取貨）</div><div class="alarmBtns"><button id="ntbExport">叫空 FOUP 出庫</button><button id="ntbTake">人員取走</button></div><div id="ntbMessage" role="status"></div>
     </div>
     <div class="card"><div class="ch">🛗 跨樓層 Lifter（LFT01）</div>
-      <div class="mut">A→C 連接線西側。6F 的 C1：天車放貨 → 送上 8F；8F 送下來的貨到 6F 的 B1 → 派天車取走（取放都做 E84 交握）。</div>
+      <div class="mut">A→C 連接線西側的橢圓形迴轉支線上（從南端迴轉進來、北端迴轉接回連接線，取放貨不擋主線）。6F 的 C1：天車放貨 → 送上 8F；8F 送下來的貨到 6F 的 B1 → 派天車取走（取放都做 E84 交握）。</div>
       <div class="row"><button id="lftView">查看 Lifter</button><button id="lftDetail" title="在新分頁開 lifter.html：完整 5 層樓、操作箱觸控面板、逐步說明">詳細示意／操作箱</button></div>
       <div id="lftInfo"></div>
       <div class="alarmBtns"><button id="lftOut">叫一個 FOUP 送上 8F</button><button id="lftIn">從 8F 送一個下來</button></div>
@@ -219,7 +219,7 @@
   ];
   var dev = location.protocol === 'file:' || /[?&]dev\b/.test(location.search), t = Date.now();
   if (dev) files.forEach(function (f) { document.write('<script src="js/' + f + '?t=' + t + '"><\/script>'); });
-  else document.write('<script src="js/app.bundle.js?v=62d964af32d6"><\/script>');
+  else document.write('<script src="js/app.bundle.js?v=f7ee025cb126"><\/script>');
 })();
 </script>
 </body>

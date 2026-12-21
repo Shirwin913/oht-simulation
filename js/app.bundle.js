@@ -233,7 +233,28 @@ const LIFTERS = bays.filter(b => b.maint).map((b, i) => ({ no: i + 1, name: `維
   d: Math.PI / 2 * BAY_R + (b.len - MAIN_R - BAY_R) / 2, lat: 0, top: 0, busy: null, rail: 0 }));
 const onLifter = (sg, d, r) => LIFTERS.some(L => L.seg === sg && Math.abs(d - L.d) < r);
 crosses.forEach(c => { c.seg = newSeg(chain([arc(c.x, c.zc, MAIN_R, -Math.PI / 2, Math.PI / 2)]), c.branchNode, c.mergeNode, 'cross', `${c.zone.name} 區捷徑`); c.seg.zone = c.zone; });
-links.forEach(l => { l.seg = newSeg(l.path, l.from, l.to, 'link', l.name); });
+// 跨樓層 Lifter 的迴轉支線：跟 A→C 連接線合成一個橢圓。天車在南端分岔、迴轉 180° 往北經過 Lifter 的 B1、C1，
+//   再從北端迴轉 180° 匯流回連接線。取放貨的車停在支線上，不擋連接線。
+//   匯流點在分岔點上游，所以要回頭再進一次 Lifter 繞一圈橢圓就到；共用那段（zIn - zTop）要夠長，出來的車才來得及換手直行
+const LIFTER_SPUR = { r: 3, zIn: 5, zTop: -7 };                        // r 兩端半圓半徑、zIn 南端分岔點、zTop 北端匯流點（世界 z）
+let lifterSpur = null;                                                 // { seg, x ＝ 經過 Lifter 那段直線的 x }
+function linkWithSpur(l, x0, zStart) {
+  const { r, zIn, zTop } = LIFTER_SPUR, x1 = x0 - 2 * r;
+  const cut = (a, b) => ({ len: b - a, at: d => l.path.at(a + d), curveAt: d => l.path.curveAt(a + d) });
+  const q = LINK_R * Math.PI / 2, dIn = q + zTop - zStart, dOut = q + zIn - zStart;   // 匯流點、分岔點在原本連接線上的里程
+  const nIn = newNode('Lifter 支線匯流'), nOut = newNode('Lifter 支線分岔');
+  l.seg = newSeg(cut(0, dIn), l.from, nIn, 'link', l.name); l.seg.through = true;   // 匯流點上直行的那條（不裝三角凸塊）
+  newSeg(cut(dIn, dOut), nIn, nOut, 'link', l.name);
+  newSeg(cut(dOut, l.path.len), nOut, l.to, 'link', l.name);             // 直行的要比支線先建（分岔點的預設路線）
+  const seg = newSeg(chain([
+    arc(x0 - r, zIn, r, 0, Math.PI), line(x1, zIn, x1, zTop), arc(x0 - r, zTop, r, Math.PI, 2 * Math.PI),
+  ]), nOut, nIn, 'spur', 'Lifter 迴轉支線');
+  lifterSpur = { seg, x: x1 };
+}
+links.forEach(l => {
+  if (l.name.startsWith('A→C')) linkWithSpur(l, ZONES[0].cx - LINK_X, ZONES[0].zc + MAIN_R + LINK_R);
+  else l.seg = newSeg(l.path, l.from, l.to, 'link', l.name);
+});
 const mainSegs = segs.filter(s => s.kind === 'main');
 const mergeNodes = nodes.filter(n => n.in.length > 1);
 const MAIN_LEN = mainSegs.reduce((a, s) => a + s.len, 0);
@@ -1544,10 +1565,10 @@ const inJunctionRun = (sg, d) => (junctionRuns.get(sg.id) || []).some(([a, b]) =
 ;
 
 // ===== lifter_station.js =====
-// lifter_station.js — 把 lifter.html 那座跨樓層 Lifter 放進主場景（A→C 連接線西側那片空地）
+// lifter_station.js — 把 lifter.html 那座跨樓層 Lifter 放進主場景（A→C 連接線西側的迴轉支線上，軌道在 network.js 的 linkWithSpur）
 //   外觀和機構動作直接用 js/lifter3d.js（嵌入模式：畫進 LIFTER_EMBED.root，不建自己的畫布），這裡負責：
 //   ・擺位置：lifter3d 的尺寸是配合縮小 K 倍的天車／FOUP 畫的，放大 1/K 倍才跟主模擬一樣大；
-//     6F 的天車軌道（區域 x 方向、z = PZ）對準主場景的連接線，主模擬的地板＝6F 樓板
+//     6F 的天車軌道（區域 x 方向、z = PZ）對準迴轉支線往北那段直線，行進方向跟 lifter.html 一樣；主模擬的地板＝6F 樓板
 //   ・兩個 Port 接進主模擬：6F 的 C1（天車放貨 → 送上 8F）、6F 的 B1（8F 送下來的貨 → 天車取走），取放都要 E84 交握
 //   ・叫貨：每隔一段時間從儲格叫一個 FOUP 送上樓；也每隔一段時間從 8F 送一個 FOUP 下來（之後跟 NTB 投貨一樣派車）
 //   載入順序：lifter_station.js（設定 LIFTER_EMBED）→ lifter3d.js（建模型）→ factory.js 呼叫 makeLifterStation()
@@ -1556,16 +1577,15 @@ const LIFTER_K = 0.56;                                   // 跟 js/lifter_models
 const LIFTER_CEIL = 10.5;
 window.LIFTER_EMBED = { root: new THREE.Group(), floor: 6, upper: 8, K: LIFTER_K, railY: H, ceilY: LIFTER_CEIL };
 const lifters = [];
-const LFT = { z0: 10, outEvery: 80, inEvery: 95, auto: true };   // z0：井道中心的世界 z；平均每隔幾秒叫貨上樓／送貨下來；auto：自動叫貨（「系統功能」可關）
+const LFT = { z0: 2, outEvery: 80, inEvery: 95, auto: true };   // z0：井道中心的世界 z；平均每隔幾秒叫貨上樓／送貨下來；auto：自動叫貨（「系統功能」可關）
 const lftHide = new THREE.Matrix4(); lftHide.elements.fill(0);   // elements[15]=0：FOUP 不畫（foup.js 當成隱藏）
 
 function makeLifterStation() {
   const E = window.LIFTER_EMBED, api = E.api;
   if (!api) return;                                       // lifter3d.js 沒載入
-  const link = links.find(l => l.kind === 'south' && /^A→C/.test(l.name)) || links.find(l => l.kind === 'south');
-  if (!link) return;
-  const seg = link.seg, S = 1 / LIFTER_K, G = api.geo, X0 = seg.at(seg.len / 2)[0];
-  // 區域 → 世界：轉 90°（區域 x → 世界 -z、區域 z → 世界 +x），放大 S 倍；區域 z = PZ 落在連接線上，
+  if (!lifterSpur) return;                                // 沒有迴轉支線（network.js）
+  const seg = lifterSpur.seg, S = 1 / LIFTER_K, G = api.geo, X0 = lifterSpur.x;
+  // 區域 → 世界：轉 90°（區域 x → 世界 -z、區域 z → 世界 +x），放大 S 倍；區域 z = PZ 落在支線往北那段直線上，
   //   高度讓 6F 的天車軌道（RAIL_Y）對準主場景的軌道（H）：輸送帶頂面離軌道的距離跟 lifter.html 一樣，天車才不會掃到平台上的 FOUP
   //   （6F 樓板因此在主場景地板下面一點點，看不到）
   const root = E.root, oy = H - S * (G.base(G.F0) + G.RAIL_Y);
@@ -1588,7 +1608,7 @@ function makeLifterStation() {
   lifterSetSolid(lifterSolid);
   const owner = { type: 'lifter', name: 'LFT01', ports: [], x: X0 - S * G.PZ, z: LFT.z0, seg };
   const top = H - S * (G.RAIL_Y - G.CV_TOP), rot = Math.PI / 2 + G.FOUP_R;
-  const dAt = z => { let best = 0, e0 = Infinity; for (let d = 0; d <= seg.len; d += 0.01) { const e = Math.abs(seg.at(d)[1] - z); if (e < e0) { e0 = e; best = d; } } return best; };
+  const dAt = z => { let best = 0, e0 = Infinity; for (let d = 0; d <= seg.len; d += 0.01) { const e = Math.hypot(seg.at(d)[0] - X0, seg.at(d)[1] - z); if (e < e0) { e0 = e; best = d; } } return best; };
   const mk = (lx, name, dir) => {
     const z = LFT.z0 - S * lx;
     const p = addPort(seg, dAt(z), 0, top, owner, `${owner.name}-${name}`, -1, portLeds.add(scene, X0 + 0.62, top - 0.28, z));   // 狀態燈條：輸送帶外側
@@ -2306,7 +2326,7 @@ function updateLifterUI() {
     const oLabel = label('天車', 0.3, '#b9b4ff'); put(oLabel, 0, 0.45, 0, oht);
   }
   const FOUP_SINK = EMB ? 0 : (LM.GRIP_REST - LM.FOUP_OFF) * LM.K;                       // 吊著時 FOUP 底部離軌道中心多少（負值）
-  const FOUP_R = Math.PI / 2;                                                             // 吊著、放在 Port 上的 FOUP 朝向：和主模擬一樣，門朝軌道側面
+  const FOUP_R = Math.PI / 2;                                                           // 吊著、放在 Port 上的 FOUP 朝向：和主模擬一樣，門朝軌道側面
 
   const foup = new THREE.Group(); if (!EMB) scene.add(foup);
   if (!EMB) { const foupM = LM.makeFOUP(); foupM.scale.setScalar(LM.K); foup.add(foupM); }
@@ -2487,7 +2507,7 @@ function updateLifterUI() {
     ];
     const tripIn = () => [
       cageTo(FU),                                                       // 車廂停在本層的話，先空車上去
-      ST(0.05, s => { s.foup = { m: 'fork' }; s.fz = 1; s.fy = 0; s.fr = FOUP_R; }),
+      ST(0.05, s => { s.foup = { m: 'fork' }; s.fz = 1; s.fy = 0; s.fr = FOUP_R - RZ; }),   // 上層的轉向機已經轉過淨 90°（C +90、B -90、A +90），下來經 TRA 再轉 RZ，到 B1 剛好是 Port 的朝向
       cageTo(F0), door(F0, 1),
       ST(2, (s, p) => { s.fy = p; }),
       ST(1.3, (s, p) => { s.fz = 1 - p; }),
@@ -3179,7 +3199,7 @@ function setLpDoor(p, open) {
       guideStrip(main,0,OHT_TRAVEL.guideLength,sd,false);guideStrip(br,0,OHT_TRAVEL.guideLength,sd,true);
     });
   }});
-  nodes.forEach(n=>{if(n.in.length>1)n.in.filter(br=>br.kind!=='main').forEach(br=>wedges.push({sg:br,d:br.len-3.9}));});
+  nodes.forEach(n=>{if(n.in.length>1)n.in.filter(br=>br.kind!=='main'&&!br.through).forEach(br=>wedges.push({sg:br,d:br.len-3.9}));});
   const guideGeo=new THREE.BufferGeometry();guideGeo.setAttribute('position',new THREE.Float32BufferAttribute(guidePos,3));guideGeo.setAttribute('normal',new THREE.Float32BufferAttribute(guideNorm,3));
   const guideMesh=new THREE.Mesh(guideGeo,mat(0xb4bec6,{metalness:.5,roughness:.5,side:THREE.DoubleSide}));scene.add(guideMesh);
   // 三角凸塊：在支線槽內，尖角朝來車；把上手（兩導輪併在中間）撐開成下手
