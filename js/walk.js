@@ -11,8 +11,60 @@ function walkObstacles() {
   ntbs.forEach(o => { const dc = o.ports.reduce((a, p) => a + p.d, 0) / o.ports.length; box(o.ports[0].seg, dc, 1.95 * NTB_SCALE, -3.95, 0.6 * NTB_SCALE); });   // 含左側操作面板（NTB 外觀放大 NTB_SCALE 倍）
   return list;
 }
+// 實體邊界：場景裡所有「人身高範圍（離地 0.12～1.9 m）」內的東西（機台、Load Port、光閘柱、NTB、鐵架、MTL、Lifter、控制箱、角錐、玻璃…）
+//   都畫到一張 10 cm 一格的平面地圖上，有東西的格子就不能走進去。每次進人員視角重新畫一次（角錐這類臨時擺的東西也算得到）。
+//   會動的東西（天車、FOUP）不算：天車在頭上的軌道，FOUP 都放在台面、儲格上或被吊著。
+//   做法：每個三角形在面上均勻取點（點距 5 cm），落在身高範圍的點把那一格標成「有東西」；牆面、柱子、玻璃這種直立的面就會變成一條條擋住的線
+const WALK_CELL = 0.1, WALK_Y0 = 0.12, WALK_Y1 = 1.9;
+function walkGrid() {
+  const t0 = performance.now(), C = WALK_CELL, x0 = -FLOOR_W / 2, z0 = FLOOR_Z - FLOOR_D / 2, W = Math.ceil(FLOOR_W / C), D = Math.ceil(FLOOR_D / C);
+  const cells = new Uint8Array(W * D);
+  const skip = new Set([walkCeil, ...vehicles.map(v => v.group), FB.far, ...FB.parts.map(p => p.im),
+    waferDetail.mesh, waferDetail.inMesh, waferDetail.details, waferDetail.solidHi].filter(Boolean));
+  const M = new THREE.Matrix4(), IM = new THREE.Matrix4(), bb = new THREE.Box3(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), p = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+  const mark = () => { const i = Math.floor((p.x - x0) / C), j = Math.floor((p.z - z0) / C); if (i >= 0 && i < W && j >= 0 && j < D) cells[j * W + i] = 1; };
+  const tri = () => {
+    if (Math.max(a.y, b.y, c.y) < WALK_Y0 || Math.min(a.y, b.y, c.y) > WALK_Y1) return;
+    const n = Math.min(400, Math.max(1, Math.ceil(Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a)) / (C * 0.5))));
+    e1.subVectors(b, a); e2.subVectors(c, a);
+    for (let i = 0; i <= n; i++) for (let j = 0; j <= n - i; j++) {
+      p.copy(a).addScaledVector(e1, i / n).addScaledVector(e2, j / n);
+      if (p.y >= WALK_Y0 && p.y <= WALK_Y1) mark();
+    }
+  };
+  const mesh = (geo, m) => {
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    bb.copy(geo.boundingBox).applyMatrix4(m); if (bb.isEmpty() || bb.max.y < WALK_Y0 || bb.min.y > WALK_Y1) return;   // 整個在腳下（地板）或頭上（軌道、STB）的直接跳過
+    const pos = geo.attributes.position, idx = geo.index, n = idx ? idx.count : pos.count;
+    for (let t = 0; t + 2 < n; t += 3) {
+      const i0 = idx ? idx.getX(t) : t, i1 = idx ? idx.getX(t + 1) : t + 1, i2 = idx ? idx.getX(t + 2) : t + 2;
+      a.fromBufferAttribute(pos, i0).applyMatrix4(m); b.fromBufferAttribute(pos, i1).applyMatrix4(m); c.fromBufferAttribute(pos, i2).applyMatrix4(m); tri();
+    }
+  };
+  scene.updateMatrixWorld(true);
+  const visit = o => {
+    if (skip.has(o) || !o.visible) return;
+    if (o.isMesh && o.geometry && o.geometry.attributes.position) {
+      if (o.isInstancedMesh) for (let k = 0; k < o.count; k++) { o.getMatrixAt(k, IM); if (IM.elements[0] === 0 && IM.elements[5] === 0) continue; mesh(o.geometry, M.multiplyMatrices(o.matrixWorld, IM)); }
+      else mesh(o.geometry, o.matrixWorld);
+    }
+    o.children.forEach(visit);
+  };
+  visit(scene);
+  WALK.grid = { cells, W, D, x0, z0, ms: Math.round(performance.now() - t0) };
+}
+function walkGridHit(x, z, r) {
+  const G = WALK.grid; if (!G) return false;
+  const C = WALK_CELL, ci = Math.floor((x - G.x0) / C), cj = Math.floor((z - G.z0) / C), k = Math.ceil(r / C);
+  for (let j = cj - k; j <= cj + k; j++) for (let i = ci - k; i <= ci + k; i++) {
+    if (i < 0 || j < 0 || i >= G.W || j >= G.D || !G.cells[j * G.W + i]) continue;
+    if (Math.hypot(G.x0 + (i + 0.5) * C - x, G.z0 + (j + 0.5) * C - z) < r + C * 0.5) return true;
+  }
+  return false;
+}
 function walkBlocked(x, z, r = 0.3) {
   if (Math.abs(x) > FLOOR_W / 2 - 0.5 || Math.abs(z - FLOOR_Z) > FLOOR_D / 2 - 0.5) return true;   // 地板邊緣
+  if (walkGridHit(x, z, r)) return true;
   for (const o of WALK.obstacles) {
     const dx = x - o.x, dz = z - o.z, a = dx * o.tx + dz * o.tz, n = dx * o.nx + dz * o.nz;
     if (Math.abs(a) < o.along + r && n > o.n0 - r && n < o.n1 + r) return true;
@@ -25,6 +77,7 @@ function enterWalk() {
   const cd = camera.getWorldDirection(new THREE.Vector3()), p0 = camera.position.clone();
   const yaw0 = Math.atan2(-cd.x, -cd.z), pitch0 = Math.asin(Math.max(-1, Math.min(1, cd.y)));   // 現在俯瞰鏡頭的朝向：從這裡慢慢飛到地上
   if (!WALK.obstacles) WALK.obstacles = walkObstacles();
+  walkGrid();                                                             // 實體邊界每次進來都重新算（臨時擺的東西也算進去）
   WALK.saved = { cam: camera.position.clone(), target: controls.target.clone() };
   // 站在目前畫面中心點的地上，面向原本鏡頭看的方向；如果剛好在機台裡面，就往旁邊找空地
   const dir = new THREE.Vector3().subVectors(controls.target, camera.position); dir.y = 0;

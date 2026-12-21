@@ -5,6 +5,9 @@
 //   機構造型（鏈條＋配重、導軌、門機、皮帶式輸送帶）是依一般做法畫的示意，不是實際圖面。
 (function () {
   'use strict';
+  // 嵌進主模擬（js/lifter_station.js 先設好 window.LIFTER_EMBED）：只畫 EMB.floor 這一層的 Lifter，
+  //   整座畫進 EMB.root，不建自己的畫布、燈光、介面、天車；流程改由主模擬的天車放貨／取貨觸發（EMB.api，見最後面）
+  const EMB = window.LIFTER_EMBED || null;
   // ---------- 尺寸（公尺） ----------
   const FLOORS = [5, 6, 7, 8, 9], FH = 5;            // 樓層、層高
   const base = f => (f - 5) * FH;                     // 該層樓板頂面高度
@@ -13,29 +16,45 @@
   const RAIL_Y = 4.45;                                // 天車軌道中心
   const CAGE_FLOOR = 2.7;                             // 車廂底板（相對樓板）
   const FORK_LO = 0.39, FORK_HI = 0.48;               // 叉子頂面（相對車廂底板）：低位在皮帶頂面下 1 cm
-  const PORT_X = 3.8, HAND_X = 1.55;                  // Port 與交接位置（x）
-  const OHT_IN = 9, OHT_OUT = -9;                     // 天車從 +z 開進來，往 -z 開走
+  const HAND_X = 1.55;                                // Lifter 門口的LD（x）：移載叉伸到這裡
+  const OHT_IN = 8.5, OHT_OUT = -5.5;                 // 天車從 +x 開進來，往 -x 開走
   const SH = 1.1;                                     // 井道半寬
   const CX = 0.05, CW = 1.5, CD = 1.4, CHt = 1.25;    // 車廂中心 x、寬、深、高
   const CW_X = -0.93;                                 // 配重位置（井道後側）
-  const TOP = base(10) + 0.4;                         // 井道頂（機房）
+  // 嵌進主模擬：主場景天花板（EMB.ceilY，世界座標）換成這裡的高度；井道畫到天花板上面一點，超過天花板的部分由主場景用裁切面切掉
+  const CUT = EMB ? base(EMB.floor) + RAIL_Y + (EMB.ceilY - EMB.railY) * EMB.K : Infinity;
+  const TOP = EMB ? CUT + 1.0 : base(10) + 0.4;       // 井道頂（機房）
+  // 輸送帶平台（俯視）：交接段 → TRA → A1、B1-1 → TRB → B1；TRB → TR1 → TRC → C1
+  const SEC_L = 0.52, GAP = 0.025;                    // 一節的長度（比 FOUP 長一點）、節與節之間的縫
+  const TS = 0.6, TG = 0.14;                           // 轉向機（旋轉的那一節）長度；轉向機前後留的縫（整節轉的時候角不會撞到隔壁）
+  const LD0 = SH + 0.19, LD1 = 2 * HAND_X - LD0;      // 交接段（LD在這節正中間）
+  const TA_X = LD1 + TG + TS / 2;                      // TRA；A1、B1都在這條 x 上
+  const A0 = TS / 2 + TG, A1E = A0 + 2 * SEC_L + GAP;  // A1＋B1-1（沿 +z）
+  const TB_Z = A1E + TG + TS / 2;                      // TRB、TR1、TRC 的 z
+  const TC_X = TA_X + TS + 2 * TG + SEC_L;             // TRC；C1在這條 x 上
+  const PORT_L = 0.6, EXT_L = 0.5;                     // Port 那一節的長度、Port 後面的延長段
+  const P0 = TB_Z + TS / 2 + TG, P1 = P0 + PORT_L, PE = P1 + GAP + EXT_L;
+  const PZ = (P0 + P1) / 2;                            // B、C1 的 z：天車軌道沿 x 從這裡正上方通過
 
   // ---------- 場景 ----------
-  const cv = document.getElementById('c');
-  const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true });
-  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-  renderer.shadowMap.enabled = true;
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x11161c);
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.05, 400);
-  const controls = new THREE.OrbitControls(camera, cv);
-  controls.enableDamping = true;
-  scene.add(new THREE.HemisphereLight(0xdfe8f0, 0x30363c, 0.8));
-  const sun = new THREE.DirectionalLight(0xffffff, 0.7);
-  sun.position.set(14, 40, 18); sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 30, bottom: -6, near: 1, far: 90 });
-  scene.add(sun);
+  const PF = EMB ? [EMB.floor] : FLOORS;              // 要畫輸送帶平台、樓層門、操作箱、井道網板的樓層
+  const cv = EMB ? null : document.getElementById('c');
+  const scene = EMB ? EMB.root : new THREE.Scene();
+  let renderer = null, camera = null, controls = null;
+  if (!EMB) {
+    renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true });
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.shadowMap.enabled = true;
+    scene.background = new THREE.Color(0x11161c);
+    camera = new THREE.PerspectiveCamera(42, 1, 0.05, 400);
+    controls = new THREE.OrbitControls(camera, cv);
+    controls.enableDamping = true;  scene.add(new THREE.HemisphereLight(0xdfe8f0, 0x30363c, 0.8));
+    const sun = new THREE.DirectionalLight(0xffffff, 0.7);
+    sun.position.set(14, 40, 18); sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 30, bottom: -6, near: 1, far: 90 });
+    scene.add(sun);
+  }
 
   const M = (c, o) => new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: 0.6, metalness: 0.1 }, o || {}));
   const box = (w, h, d, m) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.castShadow = b.receiveShadow = true; return b; };
@@ -129,31 +148,141 @@
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true }));
     s.scale.set(size * 2.67, size, 1); s.renderOrder = 5; return s;
   }
-  const squareLine = (x, y, z, w, d) => {
-    const g = new THREE.BufferGeometry().setFromPoints([[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]].map(([a, b]) => new THREE.Vector3(x + a * w / 2, y, z + b * d / 2)));
-    scene.add(new THREE.Line(g, mPort));
-  };
+  const RUNS = [], TRANS = {};
+  const sqLine = (g, x, y, w) => g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]].map(([a, c]) => new THREE.Vector3(x + a * w / 2, y, c * w / 2))), mPort));
+  // 一段直線輸送帶：一節一節的平皮帶模組，每節是獨立模組（外側板＋左右兩條平皮帶，各自一顆馬達），中間留空讓移載叉伸進來；節與節之間留小縫
+  //   在自己的群組裡畫：區域 x ＝ 沿輸送帶方向、區域 z ＝ 左右；axis 'z' 的整段轉 90°（區域 x → 世界 +z）；cross ＝ 另一個座標
+  function buildRun(f, key, axis, cross, secs, opts) {
+    opts = opts || {};
+    const b = base(f), cy = b + CV_TOP;
+    const g = new THREE.Group(); scene.add(g);
+    if (axis === 'x') g.position.z = cross; else { g.position.x = cross; g.rotation.y = -Math.PI / 2; }
+    const id = f + key;
+    buildSecs(g, cy, secs, id, opts.names);
+    (opts.marks || []).forEach(({ at, name, port }) => {
+      // 在席感測器（對射式光電：一側發射、另一側反射板），用 L 型支架鎖在外框上
+      [-1, 1].forEach(k => put(box(0.03, 0.07, 0.004, mSteel), at, cy + 0.065, k * 0.318, g));
+      put(box(0.04, 0.05, 0.03, mSensor), at, cy + 0.1, 0.33, g);
+      put(box(0.012, 0.012, 0.005, mLedG), at, cy + 0.115, 0.347, g);
+      put(box(0.04, 0.05, 0.006, M(0xc0392b, { metalness: 0.4 })), at, cy + 0.1, -0.322, g);
+      sqLine(g, at, cy + 0.005, 0.6);
+      put(label(name, 0.26, '#7fb6ee'), at, cy - 0.4, 0.6, g);
+      if (!port) return;
+      // Port 下方：RFID 讀取頭（讀 FOUP 底部的 tag），架在兩條皮帶中間
+      put(box(0.14, 0.02, 0.1, M(0x3a3f45)), at, cy - 0.06, 0, g);
+      put(box(0.1, 0.004, 0.06, M(0x2a5c8f, { emissive: 0x1a3c60, emissiveIntensity: 0.6 })), at, cy - 0.048, 0, g);
+      put(box(0.14, 0.01, 0.2, mFrame), at, cy - 0.075, 0, g);
+      // E84 光通訊器：在 Port 旁邊朝上
+      put(box(0.12, 0.05, 0.1, mSensor), at + 0.12, cy - 0.02, -0.37, g);
+      pioLeds[f][port] = put(box(0.06, 0.01, 0.05, M(0x333333, { emissive: 0x000000 })), at + 0.12, cy + 0.01, -0.37, g);
+    });
+    if (opts.end) {                                                     // 末端擋塊（黃色鋼座＋黑色緩衝膠）
+      const xe = secs[secs.length - 1][1];
+      put(box(0.04, 0.12, 0.5, mYellow), xe + 0.03, cy, 0, g);
+      put(box(0.02, 0.06, 0.3, mDark), xe, cy + 0.03, 0, g);
+    }
+    RUNS.push({ f, id, axis, cross, lo: secs[0][0], hi: secs[secs.length - 1][1] });
+  }
+  // 在群組 g 裡畫幾節皮帶模組（區域 x ＝ 沿輸送帶方向），皮帶上的接頭用 cvTracks[id] 帶著走
+  function buildSecs(g, cy, secs, id, names) {
+    const pc = cy - TR_RR - 0.003, tlist = [];                        // pc＝帶輪中心高度（皮帶頂面＝cy）
+    secs.forEach(([sa, se], si) => {
+      const SL = se - sa, sc = sa + SL / 2;
+      [-1, 1].forEach(k => {
+        // 外側板：C 型，上翼也是導軌座
+        put(box(SL, 0.17, 0.006, mCV), sc, cy - 0.065, k * 0.313, g);
+        put(box(SL, 0.006, 0.05, mCV), sc, cy + 0.02, k * 0.287, g);
+        put(box(SL, 0.006, 0.04, mCV), sc, cy - 0.15, k * 0.293, g);
+        [sa, se].forEach(x => put(box(0.006, 0.17, 0.05, mCV), x, cy - 0.065, k * 0.29, g));
+        // 導軌：每節一段，兩端微微往外撇
+        put(box(SL - 0.1, 0.04, 0.012, mUhmw), sc, cy + 0.043, k * 0.27, g);
+        [[sa + 0.03, 1], [se - 0.03, -1]].forEach(([x, d]) => { const o = put(box(0.065, 0.04, 0.012, mUhmw), x, cy + 0.043, k * 0.276, g); o.rotation.y = d * k * 0.25; });
+        // 皮帶單元：兩端帶輪＋兩側側軌＋上段托板＋中間一顆回程托輪
+        const tz = k * TR_Z, pa = sa + TR_RR + 0.012, pb = se - TR_RR - 0.012;
+        [pa, pb].forEach(x => { cylZ(TR_PR, TR_W - 0.004, mSteel, x, pc, tz, g); cylZ(0.007, TR_W + 0.03, mChain, x, pc, tz, g); });
+        [-1, 1].forEach(j => put(box(pb - pa + 0.05, 0.026, 0.006, mCV), sc, pc, tz + j * (TR_W / 2 + 0.006), g));
+        put(box(pb - pa, 0.006, TR_W - 0.012, mFrame), sc, pc + TR_PR - 0.004, tz, g);
+        cylZ(0.012, TR_W - 0.004, mSteel, sc, pc - TR_RR - 0.015, tz, g);
+        [-1, 1].forEach(j => put(box(0.02, 0.03, 0.004, mCV), sc, pc - TR_RR - 0.004, tz + j * (TR_W / 2 + 0.006), g));
+        // 支架：側軌 → 外側板
+        [sa + 0.12, se - 0.12].forEach(x => put(box(0.03, 0.02, 0.313 - TR_Z - TR_W / 2, mCV), x, cy - 0.04, k * (0.313 + TR_Z + TR_W / 2) / 2, g));
+        // 馬達：掛在皮帶下面，用時規皮帶帶動尾端帶輪
+        const mx = pb - 0.17;
+        put(box(0.12, 0.05, 0.055, mMotor), mx, cy - 0.12, tz, g);
+        cylX(0.022, 0.05, mMotor, mx - 0.085, cy - 0.12, tz, g);
+        const bl = put(box(0.012, 0.13, 0.004, M(0x1c2024)), (mx + pb) / 2, (cy - 0.12 + pc) / 2, tz + k * (TR_W / 2 + 0.014), g);
+        bl.rotation.z = Math.atan2(pb - mx, pc - cy + 0.12) * -1;
+        tlist.push({ a: pa, b: pb, pc, z: tz, N: 1, Lt: 2 * (pb - pa) + 2 * Math.PI * TR_RR });
+      });
+      // 橫撐（在叉子下面，不擋叉子）
+      [sa + 0.12, se - 0.12].forEach(x => put(box(0.04, 0.02, 0.63, mFrame), x, cy - 0.163, 0, g));
+      // 底板：一片鋼板封住整節底部（在叉子和馬達下面）
+      put(box(SL - 0.004, 0.004, 0.62, M(0x7d868f, { metalness: 0.45, roughness: 0.45 })), sc, cy - 0.151, 0, g);
+      // 每節的控制盒（區域 +z 外側）
+      put(box(0.1, 0.06, 0.025, M(0x6c7680, { metalness: 0.3 })), sc, cy - 0.08, 0.33, g);
+      put(box(0.012, 0.012, 0.004, mLedG), sc - 0.03, cy - 0.065, 0.344, g);
+      if (names && names[si]) put(label(names[si], 0.2, '#9fb3c6'), sc, cy - 0.35, 0.55, g);
+    });
+    tlist.forEach(t => { const m = new THREE.Mesh(beltGeo(t.a, t.b, t.pc, TR_W), mBeltB); m.castShadow = m.receiveShadow = true; put(m, 0, 0, t.z, g); });
+    const tm = TR_DEF.map(([geo, mat]) => {
+      const im = new THREE.InstancedMesh(geo, mat, tlist.length); im.castShadow = im.receiveShadow = true; im.frustumCulled = false;
+      g.add(im); return im;
+    });
+    cvTracks[id] = { list: tlist, meshes: tm };
+    setTrack(id, 0);
+  }
+  // 轉向機（旋轉台）：上面就是一節一般的皮帶模組，整節可以繞中心轉 90°，把 FOUP 轉到另一個方向再送出去
+  //   底下固定一個迴轉座（迴轉軸承＋馬達）；四根吊桿在斜角，離中心比模組的半對角線遠，轉的時候不會撞到
+  function buildTransfer(f, key, x, z, name) {
+    const b = base(f), cy = b + CV_TOP;
+    const g = put(new THREE.Group(), x, 0, z);
+    const rg = put(new THREE.Group(), 0, 0, 0, g);                      // 會旋轉的那一節
+    buildSecs(rg, cy, [[-TS / 2, TS / 2]], f + 'T' + key, null);
+    const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.03, 40), mSteel); ring.castShadow = true; put(ring, 0, cy - 0.19, 0, g);   // 迴轉軸承
+    put(new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.16, 0.02, 32), mFrame), 0, cy - 0.215, 0, g);
+    put(box(0.12, 0.09, 0.12, mMotor), 0.24, cy - 0.21, 0, g);                                      // 迴轉馬達＋減速機
+    const R = 0.34, rl = CEIL - CV_TOP + 0.24, ry = b + (CV_TOP - 0.24 + CEIL) / 2;
+    [1, -1].forEach(d => { const cb = put(box(2 * Math.SQRT2 * R + 0.04, 0.04, 0.05, mSteel), 0, cy - 0.245, 0, g); cb.rotation.y = d * Math.PI / 4; });   // X 形底座
+    [[1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([a, c]) => put(box(0.04, rl, 0.04, mSteel), a * R, ry, c * R, g));   // 斜角吊桿
+    put(label(name, 0.2, '#7fb6ee'), 0, cy - 0.45, 0.5, g);
+    TRANS[f] = TRANS[f] || {};
+    TRANS[f][key] = { rg, x, z, id: f + 'T' + key };
+  }
 
   // =====================================================================
   // 井道：鋼構＋網板，裡面兩支車廂導軌、配重導軌，頂部機房（馬達＋減速機＋鏈輪）
   // =====================================================================
-  const H0 = -0.3, HH = TOP - H0;
+  // 嵌進主模擬：井道往下穿過 6F 樓板通到下面的樓層，從上面看是一個井口；畫一段井坑（深 PIT），再下面就看不到了
+  const PIT = 3.2, H0 = EMB ? base(EMB.floor) - PIT : -0.3, HH = TOP - H0;
   [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([a, b]) => put(box(0.12, HH, 0.12, mFrame), a * SH, H0 + HH / 2, b * SH));
   for (let f = 5; f <= 10; f++) {                                     // 每層的水平環梁
+    if (EMB && f !== EMB.floor && f !== EMB.floor + 1) continue;
     const y = base(f) - 0.15;
     [-1, 1].forEach(k => { put(box(2 * SH, 0.1, 0.1, mFrame), 0, y, k * SH); put(box(0.1, 0.1, 2 * SH, mFrame), k * SH, y, 0); });
   }
-  // 側面（-x、±z）網板，每層一片
-  FLOORS.forEach(f => {
-    const y = base(f) + FH / 2 - 0.15, h = FH - 0.3;
-    meshPanel(2 * SH, h, scene, -SH, y, 0, Math.PI / 2);
-    meshPanel(2 * SH, h, scene, 0, y, -SH, 0);
-    meshPanel(2 * SH, h, scene, 0, y, SH, 0);
+  const HIDE_Y = CUT;                                                // 車廂底板高過天花板＝整台到上層去了，不畫
+  // 側面（-x、±z）網板，每層一片（嵌進主模擬時網板一路到天花板，往下也包住井坑）
+  const shaftPanels = [];
+  PF.forEach(f => {
+    const y0 = EMB ? H0 : base(f), y1 = EMB ? CUT : base(f) + FH - 0.3, y = (y0 + y1) / 2, h = y1 - y0;
+    shaftPanels.push(meshPanel(2 * SH, h, scene, -SH, y, 0, Math.PI / 2));
+    shaftPanels.push(meshPanel(2 * SH, h, scene, 0, y, -SH, 0));
+    shaftPanels.push(meshPanel(2 * SH, h, scene, 0, y, SH, 0));
     // +x 面：投入口上下兩段
-    const o0 = CV_TOP - 0.3, o1 = CV_TOP + 0.75;
-    meshPanel(2 * SH, o0, scene, SH, base(f) + o0 / 2, 0, Math.PI / 2);
-    meshPanel(2 * SH, CEIL - o1, scene, SH, base(f) + (o1 + CEIL) / 2, 0, Math.PI / 2);
+    const o0 = CV_TOP - 0.3, o1 = CV_TOP + 0.75, b0 = EMB ? H0 - base(f) : 0;
+    shaftPanels.push(meshPanel(2 * SH, o0 - b0, scene, SH, base(f) + (o0 + b0) / 2, 0, Math.PI / 2));
+    const ce = EMB ? CUT - base(f) : CEIL;
+    shaftPanels.push(meshPanel(2 * SH, ce - o1, scene, SH, base(f) + (o1 + ce) / 2, 0, Math.PI / 2));
+    // 投入口只有樓層門那一段（門柱 ±0.5）是開的，兩旁也封起來
+    const sw = SH - 0.5, oy = base(f) + (o0 + o1) / 2;
+    [-1, 1].forEach(k => shaftPanels.push(meshPanel(sw, o1 - o0, scene, SH, oy, k * (0.5 + sw / 2), Math.PI / 2)));
   });
+  shaftPanels.forEach(p => { p.material.userData.shaft = true; });
+  if (EMB) {                                                          // 井坑：深色坑壁＋坑底（只從井口看得到）
+    const mPit = M(0x23282e, { roughness: 0.95, side: THREE.BackSide }), pw = 2 * SH + 0.3;
+    const pit = put(box(pw, PIT, pw, mPit), 0, base(EMB.floor) - PIT / 2 - 0.01, 0);
+    pit.material.userData.pit = true;
+  }
   // 車廂導軌（T 形）：在 ±z 兩側
   [-1, 1].forEach(k => {
     put(box(0.07, HH, 0.02, mSteel), CX, H0 + HH / 2, k * 0.96);
@@ -186,103 +315,168 @@
   // =====================================================================
   // 樓板、輸送帶（一節一節的平皮帶模組，兩條皮帶中間留給叉子通過）、樓層門機、操作箱、天車軌道
   // =====================================================================
-  FLOORS.concat([10]).forEach(f => {
+  if (!EMB) FLOORS.concat([10]).forEach(f => {                         // 嵌進主模擬時不畫樓板（主場景有自己的地板，上面幾層的樓板會整片蓋住廠房）
     const y = base(f) - 0.15;
     put(box(8.9 - SH, 0.3, 12, mSlab), (SH + 8.9) / 2, y, 0);
     put(box(3 - SH, 0.3, 12, mSlab), -(3 + SH) / 2, y, 0);
     put(box(2 * SH, 0.3, 6 - SH, mSlab), 0, y, (6 + SH) / 2);
     put(box(2 * SH, 0.3, 6 - SH, mSlab), 0, y, -(6 + SH) / 2);
   });
-  const floorDoors = {}, pioLeds = {};
-  FLOORS.forEach(f => {
-    const b = base(f);
-    put(label(f + 'F', 0.9), -3.6, b + 1.2, 4.5);
-    // ---- 輸送帶：一節一節的平皮帶模組 ----
-    //   每節是獨立模組：外側板＋左右兩條平皮帶（各自一顆馬達），中間留空讓移載叉伸進來；節與節之間留小縫
-    const SEC_L = 0.52;                                                  // 每節只比 FOUP 長一點（FOUP 約 0.4 m），一節放一顆，可以好幾顆排隊
-    const x0 = SH + 0.19, x1 = PORT_X + SEC_L / 2, cy = b + CV_TOP;
-    // 分節：交接位置、Port 各自在一節的正中間（FOUP 停的地方不會跨在接縫上），中間平均分成差不多長的幾節
-    const GAP = 0.025, hE = 2 * HAND_X - x0, pS = 2 * PORT_X - x1;
-    const SECS = [[x0, hE]], nMid = Math.max(1, Math.round((pS - hE - GAP) / (SEC_L + GAP))), mL = (pS - hE - GAP) / nMid - GAP;
-    for (let i = 0; i < nMid; i++) { const s0 = hE + GAP + i * (mL + GAP); SECS.push([s0, s0 + mL]); }
-    SECS.push([pS, x1]);
-    const tlist = [];
-    const pc = cy - TR_RR - 0.003;                                        // 帶輪中心高度（皮帶頂面＝cy）
-    for (let si = 0; si < SECS.length; si++) {
-      const [sa, se] = SECS[si], SL = se - sa, sc = sa + SL / 2;
-      [-1, 1].forEach(k => {
-        // 外側板：C 型，上翼也是導軌座
-        put(box(SL, 0.17, 0.006, mCV), sc, cy - 0.065, k * 0.313);
-        put(box(SL, 0.006, 0.05, mCV), sc, cy + 0.02, k * 0.287);
-        put(box(SL, 0.006, 0.04, mCV), sc, cy - 0.15, k * 0.293);
-        [sa, se].forEach(x => put(box(0.006, 0.17, 0.05, mCV), x, cy - 0.065, k * 0.29));
-        // 導軌：每節一段，兩端微微往外撇
-        put(box(SL - 0.1, 0.04, 0.012, mUhmw), sc, cy + 0.043, k * 0.27);
-        [[sa + 0.03, 1], [se - 0.03, -1]].forEach(([x, d]) => { const g = put(box(0.065, 0.04, 0.012, mUhmw), x, cy + 0.043, k * 0.276); g.rotation.y = d * k * 0.25; });
-        // 皮帶單元：兩端帶輪＋兩側側軌＋上段托板＋中間一顆回程托輪
-        const tz = k * TR_Z, pa = sa + TR_RR + 0.012, pb = se - TR_RR - 0.012;
-        [pa, pb].forEach(x => { cylZ(TR_PR, TR_W - 0.004, mSteel, x, pc, tz); cylZ(0.007, TR_W + 0.03, mChain, x, pc, tz); });
-        [-1, 1].forEach(j => put(box(pb - pa + 0.05, 0.026, 0.006, mCV), sc, pc, tz + j * (TR_W / 2 + 0.006)));
-        put(box(pb - pa, 0.006, TR_W - 0.012, mFrame), sc, pc + TR_PR - 0.004, tz);
-        cylZ(0.012, TR_W - 0.004, mSteel, sc, pc - TR_RR - 0.015, tz);
-        [-1, 1].forEach(j => put(box(0.02, 0.03, 0.004, mCV), sc, pc - TR_RR - 0.004, tz + j * (TR_W / 2 + 0.006)));
-        // 支架：側軌 → 外側板
-        [sa + 0.12, se - 0.12].forEach(x => put(box(0.03, 0.02, 0.313 - TR_Z - TR_W / 2, mCV), x, cy - 0.04, k * (0.313 + TR_Z + TR_W / 2) / 2));
-        // 馬達：掛在皮帶下面，用時規皮帶帶動尾端帶輪
-        const mx = pb - 0.17;
-        put(box(0.12, 0.05, 0.055, mMotor), mx, cy - 0.12, tz);
-        cylX(0.022, 0.05, mMotor, mx - 0.085, cy - 0.12, tz);
-        const bl = put(box(0.012, 0.13, 0.004, M(0x1c2024)), (mx + pb) / 2, (cy - 0.12 + pc) / 2, tz + k * (TR_W / 2 + 0.014));
-        bl.rotation.z = Math.atan2(pb - mx, pc - cy + 0.12) * -1;
-        tlist.push({ a: pa, b: pb, pc, z: tz, Lt: 2 * (pb - pa) + 2 * Math.PI * TR_RR });
-      });
-      // 橫撐（在叉子下面，不擋叉子）
-      [sa + 0.12, se - 0.12].forEach(x => {
-        put(box(0.04, 0.02, 0.63, mFrame), x, cy - 0.163, 0);
-      });
-      // 底板：一片鋼板封住整節底部（在叉子和馬達下面）
-      put(box(SL - 0.004, 0.004, 0.62, M(0x7d868f, { metalness: 0.45, roughness: 0.45 })), sc, cy - 0.151, 0);
-      // 每節的控制盒（+z 外側）
-      put(box(0.1, 0.06, 0.025, M(0x6c7680, { metalness: 0.3 })), sc, cy - 0.08, 0.33);
-      put(box(0.012, 0.012, 0.004, mLedG), sc - 0.03, cy - 0.065, 0.344);
+  const floorDoors = {}, pioLeds = {}, opBoxes = [];
+  // 操作箱（照手冊 3-3 的圖）：橫式手持觸控面板，正面中間是觸控螢幕（T/P），左右各一排 6 顆圓形按鍵，
+  //   左上角 EMO 蘑菇頭（黃色底座），下面一顆小鑰匙開關，上緣「OPERATION BOX」名牌；背面握把上有 EN-SW 致能開關；
+  //   底下的電纜垂到牆上的接線盒。面板面朝 +x（車廂門口那側）
+  const OPB_X = SH + 0.075, OPB_Y = 1.35, OPB_Z = -0.72, OPB_W = 0.34, OPB_H = 0.27, OPB_D = 0.06;
+  const OPS = { w: 0.2, h: 0.2 * 400 / 536, dy: -0.014 };          // 觸控螢幕（跟面板畫面 536×400 同比例）
+  function textTex(t, w, h, fg, bg) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d');
+    g.fillStyle = bg; g.fillRect(0, 0, w, h); g.fillStyle = fg; g.font = `bold ${Math.round(h * 0.62)}px Consolas, monospace`;
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(t, w / 2, h / 2 + 1);
+    const tx = new THREE.CanvasTexture(c); tx.anisotropy = 4; return tx;
+  }
+  const OPB_TEX = textTex('◈ OPERATION BOX', 256, 32, '#2a3138', '#c9ced2');
+  // 依折角抹平法線：同一位置、面法線夾角小於 deg 的三角形共用平均法線（倒角的小折面看起來就是連續曲面，正面和側面的分界仍保持）
+  function smoothNormals(geo, deg) {
+    const p = geo.attributes.position, n = p.count, cos = Math.cos(deg * Math.PI / 180), fn = [], map = new Map();
+    const a = new THREE.Vector3(), b2 = new THREE.Vector3(), c = new THREE.Vector3();
+    for (let i = 0; i < n; i += 3) {
+      a.fromBufferAttribute(p, i); b2.fromBufferAttribute(p, i + 1); c.fromBufferAttribute(p, i + 2);
+      const v = new THREE.Vector3().subVectors(c, b2).cross(new THREE.Vector3().subVectors(a, b2));
+      const len = v.length(); v.normalize(); fn.push(v, v, v);
+      for (let j = 0; j < 3; j++) {
+        const k = `${Math.round(p.getX(i + j) * 1e5)},${Math.round(p.getY(i + j) * 1e5)},${Math.round(p.getZ(i + j) * 1e5)}`;
+        if (!map.has(k)) map.set(k, []); map.get(k).push({ v: i + j, w: len });
+      }
     }
-    tlist.forEach(t => { t.N = 1; const m = new THREE.Mesh(beltGeo(t.a, t.b, t.pc, TR_W), mBeltB); m.castShadow = m.receiveShadow = true; put(m, 0, 0, t.z); });
-    const nL = tlist.reduce((s, t) => s + t.N, 0);
-    const tm = TR_DEF.map(([g, m]) => {
-      const im = new THREE.InstancedMesh(g, m, nL); im.castShadow = im.receiveShadow = true; im.frustumCulled = false;
-      scene.add(im); return im;
+    const out = new Float32Array(n * 3);
+    map.forEach(list => list.forEach(({ v }) => {
+      const s = new THREE.Vector3();
+      list.forEach(o => { if (fn[o.v].dot(fn[v]) >= cos) s.addScaledVector(fn[o.v], Math.max(o.w, 1e-9)); });
+      s.normalize(); out[v * 3] = s.x; out[v * 3 + 1] = s.y; out[v * 3 + 2] = s.z;
+    }));
+    geo.setAttribute('normal', new THREE.BufferAttribute(out, 3));
+  }
+  function buildOpBox(f, b) {
+    const g = put(new THREE.Group(), OPB_X, b + OPB_Y, OPB_Z); g.rotation.y = Math.PI / 2;   // 群組裡：+x＝看的人的右邊，+z＝朝外
+    const W = OPB_W, H = OPB_H, D = OPB_D, r = 0.035;
+    // 外殼：圓角矩形擠出＋大圓弧倒角（外形尺寸不變：形狀往內縮 bv，倒角再長回來），再把法線抹平，邊緣才會是圓滑的
+    const bv = 0.012, hw = W / 2 + 0.006 - bv, hh = H / 2 + 0.006 - bv, rr = r - 0.006;
+    const sh = new THREE.Shape();
+    sh.moveTo(-hw + rr, -hh); sh.lineTo(hw - rr, -hh); sh.absarc(hw - rr, -hh + rr, rr, -Math.PI / 2, 0);
+    sh.lineTo(hw, hh - rr); sh.absarc(hw - rr, hh - rr, rr, 0, Math.PI / 2); sh.lineTo(-hw + rr, hh);
+    sh.absarc(-hw + rr, hh - rr, rr, Math.PI / 2, Math.PI); sh.lineTo(-hw, -hh + rr); sh.absarc(-hw + rr, -hh + rr, rr, Math.PI, Math.PI * 1.5);
+    const geo = new THREE.ExtrudeGeometry(sh, { depth: D - 2 * bv, bevelEnabled: true, bevelThickness: bv, bevelSize: bv, bevelSegments: 8, curveSegments: 12 });
+    geo.translate(0, 0, -(D - 2 * bv) / 2);
+    smoothNormals(geo, 50);
+    const mBody = M(0xd3d8dc, { roughness: 0.55 }), mKey = M(0x30373e, { roughness: 0.5 }), mBlack = M(0x1b1f23, { roughness: 0.6 });
+    const parts = [];
+    const add = (o, x, y, z) => { put(o, x, y, z, g); parts.push(o); return o; };
+    add(new THREE.Mesh(geo, mBody), 0, 0, 0).castShadow = true;
+    const fz = D / 2;
+    add(box(OPS.w + 0.024, OPS.h + 0.024, 0.004, M(0x3a4148)), 0, OPS.dy, fz + 0.001);                 // 螢幕外框
+    add(box(OPS.w, OPS.h, 0.003, M(0x10273d, { emissive: 0x16426e, emissiveIntensity: 0.55 })), 0, OPS.dy, fz + 0.003);   // T/P
+    // 左右兩排按鍵
+    [-1, 1].forEach(sd => {
+      for (let i = 0; i < 6; i++) {
+        const y = 0.036 - i * 0.023, x = sd * (OPS.w / 2 + 0.034);   // 左排在 EMO 和鑰匙開關下面
+        add(box(0.024, 0.02, 0.004, M(0xbfc5ca)), x, y, fz + 0.001);
+        const k = cyl(0.0075, 0.006, mKey, 20); k.rotation.x = Math.PI / 2; add(k, x, y, fz + 0.004);
+      }
     });
-    cvTracks[f] = { list: tlist, meshes: tm };
-    setTrack(f, 0);    // Port 下方：RFID 讀取頭（讀 FOUP 底部的 tag），架在兩條皮帶中間    put(box(0.14, 0.02, 0.1, M(0x3a3f45)), PORT_X, cy - 0.06, 0);
-    put(box(0.1, 0.004, 0.06, M(0x2a5c8f, { emissive: 0x1a3c60, emissiveIntensity: 0.6 })), PORT_X, cy - 0.048, 0);
-    put(box(0.14, 0.01, 0.2, mFrame), PORT_X, cy - 0.075, 0);
-    // 末端擋塊（黃色鋼座＋黑色緩衝膠）
-    put(box(0.04, 0.12, 0.5, mYellow), x1 + 0.03, cy, 0);
-    put(box(0.02, 0.06, 0.3, mDark), x1 - 0.0, cy + 0.03, 0);
-    // 吊架：天花板下來的 C 型鋼＋橫擔
-    [x0 + 0.35, 2.8, x1 - 0.2].forEach(x => {
-      put(box(0.05, 0.05, 0.86, mSteel), x, cy - 0.2, 0);
-      [-1, 1].forEach(k => put(box(0.04, CEIL - CV_TOP + 0.2, 0.04, mSteel), x, b + (CV_TOP - 0.2 + CEIL) / 2, k * 0.41));
+    // 名牌、下方銘板
+    const np = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.016), new THREE.MeshStandardMaterial({ map: OPB_TEX, roughness: 0.7 }));
+    add(np, 0.035, H / 2 - 0.014, fz + 0.002);
+    add(box(0.05, 0.012, 0.003, mBlack), 0, -H / 2 + 0.016, fz + 0.001);
+    // EMO：左上角，黃色底座＋紅色蘑菇頭（向外凸）；下面一顆小鑰匙開關和指示燈
+    const ex = -W / 2 + 0.04, ey = H / 2 - 0.035;
+    const ring = cyl(0.03, 0.012, M(0xe8c21c, { roughness: 0.45 }), 28); ring.rotation.x = Math.PI / 2; add(ring, ex, ey, fz + 0.006);
+    const emo = cyl(0.022, 0.024, M(0xd02020, { roughness: 0.35 }), 28); emo.rotation.x = Math.PI / 2; add(emo, ex, ey, fz + 0.022);
+    emo.userData.emo = true;
+    const ky = ey - 0.043, kx = -(OPS.w / 2 + 0.034) - 0.004;
+    const ks = cyl(0.0065, 0.008, mBlack, 16); ks.rotation.x = Math.PI / 2; add(ks, kx, ky, fz + 0.004);
+    add(box(0.002, 0.008, 0.002, M(0xe6e6e6)), kx, ky, fz + 0.009);
+    add(cyl(0.0028, 0.004, M(0x3bd25a, { emissive: 0x2a9a40, emissiveIntensity: 0.8 }), 10), kx + 0.016, ky, fz + 0.002).rotation.x = Math.PI / 2;
+    // 背面握把＋EN-SW（三段式致能開關，握在中段才 ON）
+    add(box(0.06, 0.15, 0.03, mBody), -W / 2 + 0.07, -0.01, -fz - 0.012);
+    const en = add(box(0.016, 0.05, 0.018, M(0x2b2f33, { emissive: 0x000000 })), -W / 2 + 0.04, -0.01, -fz - 0.016);
+    en.userData.ensw = true;
+    // 掛架（鎖在井道框上）、電纜往下垂到接線盒
+    put(box(0.08, 0.05, 0.07, mFrame), 0, H / 2 - 0.02, -fz - 0.04, g);
+    put(box(0.3, 0.02, 0.02, mFrame), 0, H / 2 + 0.005, -fz - 0.062, g);
+    const cl = OPB_Y - 0.5 - H / 2;
+    put(cyl(0.007, cl, mBlack, 10), 0.02, -H / 2 - cl / 2, -0.01, g);
+    put(box(0.09, 0.12, 0.06, M(0x9aa4ad)), 0.02, -H / 2 - cl - 0.05, -fz - 0.02, g);
+    parts.forEach(o => { o.userData.opBox = f; opBoxes.push(o); });
+  }
+  if (EMB) put(label(EMB.floor + 'F', 0.9), -1.9, base(EMB.floor) + 1.2, 1.9);   // 樓層名牌貼在井道旁
+  PF.forEach(f => {
+    const b = base(f);
+    if (!EMB) put(label(f + 'F', 0.9), -3.6, b + 1.2, 4.5);
+    // ---- 輸送帶平台（俯視是 L 型再分岔）----
+    //   Lifter 門口的交接段 → TRA → A1、B1-1（往 +z）→ TRB ─┬→ B1（往 +z）
+    //                                                              └→ TR1（往 +x）→ TRC → C1（往 +z）
+    //   B、C1 在天車軌道正下方；Port 後面再接一節延長段，最後一組吊架裝在延長段上，不在天車車體走的範圍內
+    pioLeds[f] = {};
+    buildRun(f, 'LD', 'x', 0, [[LD0, LD1]], { marks: [{ at: HAND_X, name: 'LD' }] });
+    buildTransfer(f, 'A', TA_X, 0, 'TRA');
+    buildRun(f, 'AL', 'z', TA_X, [[A0, A0 + SEC_L], [A0 + SEC_L + GAP, A1E]], { names: ['A1', 'B1-1'] });
+    buildTransfer(f, 'B', TA_X, TB_Z, 'TRB');
+    buildRun(f, 'TR', 'x', TB_Z, [[TA_X + TS / 2 + TG, TC_X - TS / 2 - TG]], { names: ['TR1'] });
+    buildTransfer(f, 'C', TC_X, TB_Z, 'TRC');
+    [['B', TA_X], ['C', TC_X]].forEach(([k, x]) => {
+      buildRun(f, k + 'L', 'z', x, [[P0, P1]], { marks: [{ at: PZ, name: k + '1', port: k }], end: true });
+      // 延長段：沒有皮帶，只是 Port 那節的外框往外延伸的鋼架，最後一組吊架鎖在這裡
+      const cy = b + CV_TOP, L0 = P1 + 0.05, EL = PE - L0, ec = L0 + EL / 2;
+      [-1, 1].forEach(j => {
+        put(box(0.05, 0.1, EL, mFrame), x + j * 0.29, cy - 0.1, ec);                       // 兩側縱樑
+        put(box(0.012, 0.012, 0.012, mFrame), x + j * 0.29, cy - 0.04, PE - 0.01);
+      });
+      put(box(0.63, 0.06, 0.05, mFrame), x, cy - 0.12, PE - 0.025);                       // 尾端橫樑
+      put(box(0.63, 0.04, 0.04, mFrame), x, cy - 0.12, L0 + 0.02);                        // 接 Port 那節的橫樑
     });
-    // 在席感測器：Port、交接位置各一組（對射式光電：+z 側發射、-z 側反射板），用 L 型支架鎖在外框上
-    [PORT_X, HAND_X].forEach(x => {
-      [-1, 1].forEach(k => put(box(0.03, 0.07, 0.004, mSteel), x, cy + 0.065, k * 0.318));
-      put(box(0.04, 0.05, 0.03, mSensor), x, cy + 0.1, 0.33);
-      put(box(0.012, 0.012, 0.005, mLedG), x, cy + 0.115, 0.347);
-      put(box(0.04, 0.05, 0.006, M(0xc0392b, { metalness: 0.4 })), x, cy + 0.1, -0.322);
+    // 底部擋板＋四周護板：整個平台（含 B、C1中間那塊）底下用一格一格的正方形鋼板封起來，像輕鋼架天花板；
+    //   外圍一圈護板圍住機構。格子對齊同一個網格，用「哪些格子跟平台範圍重疊」決定形狀，護板就沿著外圍格子的邊
+    const TH = 0.45, UH = 0.355, T = 0.25, gx0 = LD0 - 0.02, gz0 = -0.5;
+    const areas = [[gx0, TA_X + TH, -UH, UH], [TA_X - TH, TA_X + TH, -TH, TB_Z], [TA_X - TH, TC_X + TH, TB_Z - TH, PE + 0.1]];
+    const NX = Math.ceil((TC_X + TH - gx0) / T), NZ = Math.ceil((PE + 0.1 - gz0) / T), cell = new Set();
+    const ov = (a0, a1, b0, b1) => Math.min(a1, b1) - Math.max(a0, b0) > 0.04;
+    for (let i = 0; i < NX; i++) for (let k = 0; k < NZ; k++) {
+      const x0 = gx0 + i * T, z0 = gz0 + k * T;
+      if (areas.some(([a0, a1, c0, c1]) => ov(x0, x0 + T, a0, a1) && ov(z0, z0 + T, c0, c1))) cell.add(i + ',' + k);
+    }
+    const yb = b + CV_TOP - 0.29, has = (i, k) => cell.has(i + ',' + k);
+    const tiles = new THREE.InstancedMesh(new THREE.BoxGeometry(T - 0.008, 0.01, T - 0.008),
+      M(0x9aa3ab, { metalness: 0.3, roughness: 0.6 }), cell.size);
+    const grid = new THREE.InstancedMesh(new THREE.BoxGeometry(T, 0.008, T), M(0x3c444c, { metalness: 0.4, roughness: 0.5 }), cell.size);
+    const mtx = new THREE.Matrix4(); let n = 0;
+    const mPanel = M(0xb8c0c7, { metalness: 0.35, roughness: 0.5 }), PH = 0.25;
+    cell.forEach(key => {
+      const [i, k] = key.split(',').map(Number), cx = gx0 + (i + 0.5) * T, cz = gz0 + (k + 0.5) * T;
+      mtx.makeTranslation(cx, yb, cz); tiles.setMatrixAt(n, mtx);
+      mtx.makeTranslation(cx, yb + 0.002, cz); grid.setMatrixAt(n++, mtx);        // 格子之間的深色龍骨（略高一點，從下面看是縫）
+      // 護板：這格的某一邊外面沒有格子就立一片；朝 Lifter 井道那一邊（x = gx0）留空給牙叉進出
+      [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dz]) => {
+        if (has(i + dx, k + dz) || (dx === -1 && i === 0)) return;
+        const px = cx + dx * T / 2, pz = cz + dz * T / 2;
+        put(box(dx ? 0.015 : T, PH, dz ? 0.015 : T, mPanel), px, yb + PH / 2, pz);
+        put(box(dx ? 0.03 : T, 0.02, dz ? 0.03 : T, mFrame), px, yb + PH, pz);       // 上緣收邊
+      });
     });
-    // E84 光通訊器（Port 端）：在 Port 旁邊朝上
-    put(box(0.12, 0.05, 0.1, mSensor), PORT_X + 0.12, cy - 0.02, -0.37);
-    const pio = put(box(0.06, 0.01, 0.05, M(0x333333, { emissive: 0x000000 })), PORT_X + 0.12, cy + 0.01, -0.37);
-    pioLeds[f] = pio;
-    squareLine(PORT_X, cy + 0.005, 0, 0.6, 0.6);
-    squareLine(HAND_X, cy + 0.005, 0, 0.6, 0.6);
-    put(label('Port', 0.3, '#7fb6ee'), PORT_X, cy - 0.4, 0.6);
-    put(label('交接位置', 0.24, '#7fb6ee'), HAND_X, cy - 0.4, 0.6);
+    [tiles, grid].forEach(im => { im.instanceMatrix.needsUpdate = true; im.receiveShadow = true; scene.add(im); });
+    // 吊架：天花板下來的 C 型鋼＋橫擔。[x, z, 橫擔方向, 吊桿離中心]；靠天車軌道那一側的吊桿都離軌道中心 0.4 m 以上
+    //   （轉向機自己有斜角的四根吊桿，見 buildTransfer）
+    [[LD0 + 0.35, 0, 'z', 0.41], [TA_X, A0 + SEC_L + GAP / 2, 'x', 0.41], [(TA_X + TC_X) / 2, TB_Z, 'z', 0.36],
+      [TA_X, PE - 0.15, 'x', 0.41], [TC_X, PE - 0.15, 'x', 0.41]].forEach(([x, z, d, h]) => {
+      const cy = b + CV_TOP, rl = CEIL - CV_TOP + 0.2, ry = b + (CV_TOP - 0.2 + CEIL) / 2;
+      put(box(d === 'x' ? 2 * h + 0.04 : 0.05, 0.05, d === 'z' ? 2 * h + 0.04 : 0.05, mSteel), x, cy - 0.2, z);
+      [-1, 1].forEach(k => put(box(0.04, rl, 0.04, mSteel), d === 'x' ? x + k * h : x, ry, d === 'z' ? z + k * h : z));
+    });
     // ---- 樓層門（往 -z 滑開）：門框、上方滑軌、門機 ----
     const dy = b + CV_TOP + 0.22;
     put(box(0.1, 0.1, 1.9, mFrame), SH + 0.06, b + CV_TOP + 0.8, -0.45);    // 上方滑軌
     put(box(0.1, 0.1, 1.0, mFrame), SH + 0.06, b + CV_TOP - 0.32, 0);      // 門檻
+    put(box(0.09, 0.04, 1.9, mFrame), SH + 0.13, dy - 0.5, -0.45);           // 下方滑軌（門下緣的導槽，跟上方滑軌一樣長）
+    [-1, 1].forEach(k => put(box(0.012, 0.03, 1.9, mSteel), SH + 0.13 + k * 0.03, dy - 0.47, -0.45));   // 導槽兩側的唇邊
     [-1, 1].forEach(k => put(box(0.1, 1.2, 0.06, mFrame), SH + 0.06, dy, k * 0.5)); // 門柱
     put(box(0.2, 0.18, 0.3, mMotor), SH + 0.12, b + CV_TOP + 0.98, -1.05);   // 門機
     const door = put(new THREE.Group(), SH + 0.13, dy, 0);
@@ -292,21 +486,22 @@
     floorDoors[f] = door;
     // 門口安全光柵
     [-1, 1].forEach(k => put(box(0.03, 0.9, 0.03, M(0xd8b43a)), SH + 0.2, dy, k * 0.56));
-    // ---- 每層操作箱（觸控面板＋EMO）在人員高度 ----
-    put(box(0.12, 0.34, 0.42, M(0xd9dde0)), SH + 0.1, b + 1.35, -0.7);
-    put(box(0.01, 0.22, 0.3, M(0x1c3b5a, { emissive: 0x1c4f86, emissiveIntensity: 0.6 })), SH + 0.165, b + 1.35, -0.72);
-    put(cylX(0.035, 0.04, M(0xd02020), SH + 0.18, b + 1.48, -0.52), SH + 0.18, b + 1.48, -0.52);
-    put(label('操作箱', 0.2, '#c9d2da'), SH + 0.3, b + 1.68, -0.7);
-    // ---- 天車軌道：沿 z 直直通過 Port 上方 ----
+    // ---- 每層操作箱（OPERATION BOX）：手持式觸控面板，掛在井道旁的掛架上，在人員高度 ----
+    //   點操作箱會走到它前面、打開觸控面板（js/lifter_hmi.js）
+    buildOpBox(f, b);
+    put(label('操作箱', 0.2, '#c9d2da'), SH + 0.25, b + 1.62, OPB_Z);
+    // ---- 天車軌道：沿 x 通過 B、C1 正上方 ----
     //   C 形斷面：頂板＋兩側壁＋底部兩片內翻的走行面，中間開槽讓天車吊下來；走行部在軌道裡面
-    put(box(0.36, 0.02, 18, mRail), PORT_X, b + RAIL_Y + 0.19, 0);
+    if (EMB && f === EMB.floor) return;                                 // 主模擬那一層：天車軌道就是主場景的軌道
+    const RL = OHT_IN - OHT_OUT + 1, RC = (OHT_IN + OHT_OUT) / 2;
+    put(box(RL, 0.02, 0.36, mRail), RC, b + RAIL_Y + 0.19, PZ);
     [-1, 1].forEach(k => {
-      put(box(0.02, 0.29, 18, mRail), PORT_X + k * 0.17, b + RAIL_Y + 0.045, 0);
-      put(box(0.09, 0.02, 18, mRail), PORT_X + k * 0.135, b + RAIL_Y - 0.09, 0);
+      put(box(RL, 0.29, 0.02, mRail), RC, b + RAIL_Y + 0.045, PZ + k * 0.17);
+      put(box(RL, 0.02, 0.09, mRail), RC, b + RAIL_Y - 0.09, PZ + k * 0.135);
     });
-    for (let z = -8; z <= 8; z += 4) put(box(0.04, CEIL - RAIL_Y - 0.2, 0.04, mSteel), PORT_X, b + (RAIL_Y + 0.2 + CEIL) / 2, z);
+    for (let x = -5; x <= 8; x += 4) put(box(0.04, CEIL - RAIL_Y - 0.2, 0.04, mSteel), x, b + (RAIL_Y + 0.2 + CEIL) / 2, PZ);
     const arr = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.3, 12), M(0x7f77dd));
-    arr.rotation.x = -Math.PI / 2; put(arr, PORT_X, b + RAIL_Y + 0.36, -5);
+    arr.rotation.z = Math.PI / 2; put(arr, 6, b + RAIL_Y + 0.36, PZ);
   });
 
   // =====================================================================
@@ -358,17 +553,21 @@
   // 天車：走行輪、車體、前後蓋、捲揚、三條吊帶、夾爪
   // =====================================================================
   // 天車、FOUP 用主模擬的模型（js/lifter_models.js），縮小 K 倍配合這頁的尺寸
-  const LM = window.LifterModels, K = LM.K;
-  const oht = new THREE.Group(); scene.add(oht);                                         // 原點在軌道中心
-  const ohtM = LM.makeOHT();
-  ohtM.group.scale.setScalar(K); ohtM.group.rotation.y = Math.PI / 2;                    // 模型車頭 +x → 這頁往 -z 開
-  ohtM.group.traverse(o => { if (o.isMesh) o.castShadow = true; });
-  oht.add(ohtM.group);
-  const oLabel = label('天車', 0.3, '#b9b4ff'); put(oLabel, 0, 0.45, 0, oht);
-  const FOUP_SINK = (LM.GRIP_REST - LM.FOUP_OFF) * K;                                     // 吊著時 FOUP 底部離軌道中心多少（負值）
+  //   嵌進主模擬時不用：天車就是主模擬的天車，FOUP 用主模擬的 FOUP（位置由 EMB.api 交出去）
+  const LM = EMB ? null : window.LifterModels;
+  const oht = new THREE.Group(); if (!EMB) scene.add(oht);                               // 原點在軌道中心
+  const ohtM = EMB ? null : LM.makeOHT();
+  if (ohtM) {
+    ohtM.group.scale.setScalar(LM.K); ohtM.group.rotation.y = Math.PI;                   // 模型車頭 +x → 這頁往 -x 開
+    ohtM.group.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    oht.add(ohtM.group);
+    const oLabel = label('天車', 0.3, '#b9b4ff'); put(oLabel, 0, 0.45, 0, oht);
+  }
+  const FOUP_SINK = EMB ? 0 : (LM.GRIP_REST - LM.FOUP_OFF) * LM.K;                       // 吊著時 FOUP 底部離軌道中心多少（負值）
+  const FOUP_R = Math.PI / 2;                                                             // 吊著、放在 Port 上的 FOUP 朝向：和主模擬一樣，門朝軌道側面
 
-  const foup = new THREE.Group(); scene.add(foup);
-  const foupM = LM.makeFOUP(); foupM.scale.setScalar(K); foup.add(foupM);
+  const foup = new THREE.Group(); if (!EMB) scene.add(foup);
+  if (!EMB) { const foupM = LM.makeFOUP(); foupM.scale.setScalar(LM.K); foup.add(foupM); }
 
   // ---------- 流程（和對話裡的 2D 動畫一樣） ----------
   const lerp = (a, b, p) => a + (b - a) * p, clamp = v => Math.max(0, Math.min(1, v));
@@ -380,15 +579,42 @@
   const mid = R => ['VALID', 'CS_0', R, 'TR_REQ', 'READY', 'BUSY'];
   const fin = [['VALID', 'CS_0', 'TR_REQ', 'READY', 'BUSY'], ['VALID', 'CS_0', 'READY', 'COMPT'], ['VALID', 'CS_0', 'COMPT'], []];
   const A = ['Load req', 'Access', 'Access Ans'], B = ['在荷確認', 'UnLoad req', 'Access', 'Access Ans'];
+  // 輸送帶上的路線：起點 [x, z]，後面每一項是移動到 [x, z]，或 { rot: [轉向機], to: 角度 }（轉向機整節轉到這個角度）
+  //   角度 0 ＝ 皮帶沿 x、-π/2 ＝ 皮帶沿 z；FOUP 在轉向機上的話跟著一起轉
+  //   移動一公尺算 1、轉一次算 0.6，照比例分配這一步的時間
+  const RZ = -Math.PI / 2;
+  const TPOS = { A: [TA_X, 0], B: [TA_X, TB_Z], C: [TC_X, TB_Z] };
+  function route(s, f, pts, p) {
+    const w = []; let px = pts[0][0], pz = pts[0][1];
+    pts.slice(1).forEach(it => { if (Array.isArray(it)) { w.push(Math.hypot(it[0] - px, it[1] - pz)); px = it[0]; pz = it[1]; } else w.push(0.6); });
+    let t = p * w.reduce((a, v) => a + v, 0), x = pts[0][0], z = pts[0][1];
+    s.rot = Object.assign({}, s.rot);
+    for (let i = 1; i < pts.length; i++) {
+      const it = pts[i], q = clamp(t / w[i - 1]); t -= w[i - 1];
+      if (Array.isArray(it)) { x = lerp(x, it[0], q); z = lerp(z, it[1], q); }
+      else it.rot.forEach(k => {
+        const id = f + k, a0 = s.rot[id], a = lerp(a0, it.to, q);
+        if (Math.hypot(x - TPOS[k][0], z - TPOS[k][1]) < 0.05) s.fr += a - a0;   // FOUP 在這台上：跟著轉
+        s.rot[id] = a;
+      });
+      if (q < 1) break;
+    }
+    s.foup = { m: 'cv', f, x, z };
+  }
   const S = [
-    { t: '天車沿軌道開過來，停在 6F Port 正上方（Port 在天花板下方，靠近天車）', o: 1, d: 2.5, f: (s, p) => { s.oht.z = lerp(OHT_IN, 0, p); } },
-    { t: 'E84 交握開始：天車送 VALID + CS_0，Port 回 L_REQ；天車送 TR_REQ，Port 回 READY，天車送 BUSY', o: 1, d: 3, e: p => seq(start('L_REQ'), p), f: s => { s.oht.z = 0; } },
+    { t: '天車沿軌道開過來，停在 6F C1 正上方（Port 在天花板下方，靠近天車）', o: 1, d: 2.5, f: (s, p) => { s.oht.x = lerp(OHT_IN, TC_X, p); } },
+    { t: 'E84 交握開始：天車送 VALID + CS_0，Port 回 L_REQ；天車送 TR_REQ，Port 回 READY，天車送 BUSY', o: 1, d: 3, e: p => seq(start('L_REQ'), p), f: s => { s.oht.x = TC_X; } },
     { t: 'BUSY 期間吊具只下降一小段，就把 FOUP 放到 Port 上', o: 1, d: 1.6, e: p => p < .9 ? mid('L_REQ') : fin[0], f: (s, p) => { s.oht.h = p; } },
-    { t: 'Port 的在席感測器偵測到 FOUP，關掉 L_REQ；夾爪鬆開、吊具收回', o: 1, d: 1.6, e: () => fin[0], f: (s, p) => { s.foup = { m: 'cv', x: PORT_X, f: 6 }; s.oht.h = 1 - p; } },
+    { t: 'Port 的在席感測器偵測到 FOUP，關掉 L_REQ；夾爪鬆開、吊具收回', o: 1, d: 1.6, e: () => fin[0], f: (s, p) => { s.foup = { m: 'cv', f: 6, x: TC_X, z: PZ }; s.oht.h = 1 - p; } },
     { t: '交握結束：天車關 BUSY、TR_REQ，送 COMPT；Port 關 READY；最後天車關 VALID、CS_0、COMPT', o: 1, d: 2.4, e: p => seq(fin.slice(1), p), f: () => {} },
-    { t: '天車沿軌道繼續往前開走', o: 1, d: 2.2, f: (s, p) => { s.oht.z = lerp(0, OHT_OUT, p); } },
-    { t: '輸送帶皮帶把 FOUP 送到 Lifter 門口的交接位置，送出 Load req', d: 2.4, il: ['Load req'], f: (s, p) => { s.foup.x = lerp(PORT_X, HAND_X, p); } },
-    { t: 'Lifter 把車廂開到 6F（鏈條帶動，配重往反方向走）', d: 2, il: ['Load req'], f: (s, p) => { s.cage = lerp(7, 6, p); } },
+    { t: '天車沿軌道繼續往前開走', o: 1, d: 2.2, f: (s, p) => { s.oht.x = lerp(TC_X, OHT_OUT, p); } },
+    { t: 'C1把 FOUP 送進TRC；TRC 載著 FOUP 轉 90°，再經TR1送到TRB', o: 1, d: 3.8,
+      f: (s, p) => route(s, 6, [[TC_X, PZ], [TC_X, TB_Z], { rot: ['C'], to: 0 }, [TA_X, TB_Z]], p) },
+    { t: 'TRB 載著 FOUP 轉 90°（TRA 同時轉過來接貨），經過B1-1、A1送進TRA', o: 1, d: 3.6,
+      f: (s, p) => route(s, 6, [[TA_X, TB_Z], { rot: ['B', 'A'], to: RZ }, [TA_X, 0]], p) },
+    { t: 'TRA 載著 FOUP 轉回來，把 FOUP 送到 Lifter 門口的LD，送出 Load req', d: 2.2, il: ['Load req'],
+      f: (s, p) => route(s, 6, [[TA_X, 0], { rot: ['A'], to: 0 }, [HAND_X, 0]], p) },
+    { t: 'Lifter 把車廂開到 6F（鏈條帶動，配重往反方向走）', d: 2, il: ['Load req'], f: (s, p) => { s.cage = lerp(C0, 6, p); } },
     { t: '打開車廂門和 6F 樓層門；Lifter 送 Access，輸送帶回 Access Ans', d: 1.6, il: A, f: (s, p) => { s.cd = p; s.fd[6] = p; } },
     { t: '叉子在低位（比皮帶低一點），三節伸縮叉從兩條皮帶中間伸到 FOUP 底下', d: 2, il: A, f: (s, p) => { s.fy = p; } },
     { t: 'Z 軸上升，叉子頂板的定位銷卡進 FOUP 底部，把 FOUP 從皮帶上托起來', d: 1.3, il: A, f: (s, p) => { s.foup = { m: 'fork' }; s.fz = p; } },
@@ -398,17 +624,23 @@
     { t: '8F 輸送帶送出 UnLoad req，打開車廂門和 8F 樓層門', d: 1.6, il: B, f: (s, p) => { s.cd = p; s.fd[8] = p; } },
     { t: 'Y 軸往前伸到 8F 輸送帶上方', d: 2, il: B, f: (s, p) => { s.fy = p; } },
     { t: 'Z 軸下降，叉子降到皮帶下面，FOUP 落在皮帶上', d: 1.3, il: B, f: (s, p) => { s.fz = 1 - p; } },
-    { t: 'Y 軸縮回、關門，送出 Access Comp，「在荷確認」熄滅', d: 2.4, il: ['Access Comp', 'AccessCompAns'], f: (s, p) => { s.foup = { m: 'cv', x: HAND_X, f: 8 }; s.fy = p < .5 ? 1 - p * 2 : 0; const c = p < .5 ? 1 : 1 - (p - .5) * 2; s.cd = c; s.fd[8] = c; } },
-    { t: '8F 輸送帶把 FOUP 送到 Port，等天車來取', d: 2.4, f: (s, p) => { s.foup.x = lerp(HAND_X, PORT_X, p); } },
-    { t: '8F 的天車開過來，停在 Port 上方', o: 1, d: 2.5, f: (s, p) => { s.oht.f = 8; s.oht.z = lerp(OHT_IN, 0, p); } },
-    { t: 'E84 交握開始：天車送 VALID + CS_0，Port 回 U_REQ；天車送 TR_REQ，Port 回 READY，天車送 BUSY', o: 1, d: 3, e: p => seq(start('U_REQ'), p), f: s => { s.oht.z = 0; } },
+    { t: 'Y 軸縮回、關門，送出 Access Comp，「在荷確認」熄滅', d: 2.4, il: ['Access Comp', 'AccessCompAns'], f: (s, p) => { s.foup = { m: 'cv', f: 8, x: HAND_X, z: 0 }; s.fy = p < .5 ? 1 - p * 2 : 0; const c = p < .5 ? 1 : 1 - (p - .5) * 2; s.cd = c; s.fd[8] = c; } },
+    { t: '8F 輸送帶把 FOUP 從LD送進TRA；TRA 載著 FOUP 轉 90°（TRB 同時轉成同一個方向），FOUP 往 A1、B1-1走', o: 1, d: 3.4,
+      f: (s, p) => route(s, 8, [[HAND_X, 0], [TA_X, 0], { rot: ['A', 'B'], to: RZ }, [TA_X, TB_Z]], p) },
+    { t: 'FOUP 直接穿過TRB，送到 B1，等天車來取', o: 1, d: 2,
+      f: (s, p) => route(s, 8, [[TA_X, TB_Z], [TA_X, PZ]], p) },
+    { t: '8F 的天車開過來，停在 B1 上方', o: 1, d: 2.5, f: (s, p) => { s.oht.f = 8; s.oht.x = lerp(OHT_IN, TA_X, p); } },
+    { t: 'E84 交握開始：天車送 VALID + CS_0，Port 回 U_REQ；天車送 TR_REQ，Port 回 READY，天車送 BUSY', o: 1, d: 3, e: p => seq(start('U_REQ'), p), f: s => { s.oht.x = TA_X; } },
     { t: 'BUSY 期間吊具下降一小段，夾爪夾住 FOUP 頂部的 flange', o: 1, d: 1.6, e: () => mid('U_REQ'), f: (s, p) => { s.oht.h = p; } },
     { t: '吊具把 FOUP 吊起來，Port 偵測到貨被取走後關掉 U_REQ', o: 1, d: 1.6, e: p => p < .2 ? mid('U_REQ') : fin[0], f: (s, p) => { s.foup = { m: 'oht' }; s.oht.h = 1 - p; } },
     { t: '交握結束：天車關 BUSY、TR_REQ，送 COMPT；Port 關 READY；最後天車關 VALID、CS_0、COMPT', o: 1, d: 2.4, e: p => seq(fin.slice(1), p), f: () => {} },
-    { t: '天車載著 FOUP 沿軌道繼續往前開走', o: 1, d: 2.4, f: (s, p) => { s.oht.z = lerp(0, OHT_OUT, p); } }
+    { t: '天車載著 FOUP 沿軌道繼續往前開走', o: 1, d: 2.4, f: (s, p) => { s.oht.x = lerp(TA_X, OHT_OUT, p); } }
   ];
   const starts = []; let tot = 0; S.forEach(x => { starts.push(tot); tot += x.d; });
-  const init = () => ({ cage: 7, cd: 0, fd: { 5: 0, 6: 0, 7: 0, 8: 0, 9: 0 }, fy: 0, fz: 0, foup: { m: 'oht' }, oht: { f: 6, z: OHT_IN, h: 0 } });
+  let C0 = 7;                                          // 循環開始時車廂停的樓層（操作面板手動開過車廂後，從那層重新開始）
+  const init = () => ({ cage: C0, cd: 0, fd: { 5: 0, 6: 0, 7: 0, 8: 0, 9: 0 }, fy: 0, fz: 0, foup: { m: 'oht' }, oht: { f: 6, x: OHT_IN, h: 0 },
+    // FOUP 的朝向：跟一般天車下貨一樣，門朝軌道側面（軌道沿 x → 轉 90°）；在轉向機上會跟著轉
+    fr: FOUP_R, rot: FLOORS.reduce((o, f) => Object.assign(o, { [f + 'A']: 0, [f + 'B']: 0, [f + 'C']: RZ }), {}) });
   function state(t) {
     const s = init(); let idx = S.length - 1, cp = 1;
     for (let i = 0; i < S.length; i++) {
@@ -425,16 +657,18 @@
   const CMIN = base(5) + CAGE_FLOOR, CMAX = base(9) + CAGE_FLOOR;
   let lastCage = null, sprAng = 0;
   function apply(s, e84on) {
-    FLOORS.forEach(f => { floorDoors[f].position.z = -s.fd[f] * 0.95; });
+    PF.forEach(f => { floorDoors[f].position.z = -s.fd[f] * 0.95; });
     const cy = base(s.cage) + CAGE_FLOOR;
     cage.position.set(0, cy, 0);
+    cage.visible = cy < HIDE_Y;                                      // 嵌進主模擬：升進天花板封板裡就不畫
     cageDoor.position.z = -s.cd * 0.95;
     // 配重：和車廂反方向
     const wy = CMIN + CMAX - cy + 1.2;
     cw.position.y = wy;
+    cw.visible = wy + 0.55 < HIDE_Y && wy - 0.55 > H0;
     const cTop = cy + CHt + 0.16, sy = TOP + 0.3;
-    chainC.forEach(c => { c.scale.y = sy - cTop; c.position.y = (sy + cTop) / 2; });
-    chainW.forEach(c => { c.scale.y = sy - (wy + 0.55); c.position.y = (sy + wy + 0.55) / 2; });
+    chainC.forEach(c => { c.visible = sy - cTop > 0.02; c.scale.y = Math.max(0.01, sy - cTop); c.position.y = (sy + cTop) / 2; });
+    chainW.forEach(c => { c.visible = sy - (wy + 0.55) > 0.02; c.scale.y = Math.max(0.01, sy - (wy + 0.55)); c.position.y = (sy + wy + 0.55) / 2; });
     if (lastCage !== null) sprAng += (cy - lastCage) / 0.18;
     lastCage = cy;
     sprockets.forEach(sp => { sp.rotation.y = sprAng; });
@@ -447,26 +681,150 @@
     // 天車
     const ob = base(s.oht.f);
     const drop = RAIL_Y + FOUP_SINK - CV_TOP;                      // 吊具要下降多少（公尺）
-    oht.visible = s.oht.z > OHT_OUT + 0.5 && s.oht.z < OHT_IN - 0.5;
-    oht.position.set(PORT_X, ob + RAIL_Y, s.oht.z);
+    oht.visible = s.oht.x > OHT_OUT + 0.5 && s.oht.x < OHT_IN - 0.5;
+    oht.position.set(s.oht.x, ob + RAIL_Y, PZ);
     const carry = s.foup.m === 'oht';
     const sink = FOUP_SINK - drop * s.oht.h;                        // 夾到的 FOUP 底部（相對軌道中心）
-    ohtM.set(LM.GRIP_REST - drop * s.oht.h / K, carry ? 1 : 0, carry ? clamp(s.oht.h * 5) : 1);   // 防墜板：吊具快收到頂才揮出
-    ohtM.roll(OHT_IN - s.oht.z);
-    // E84 光通訊器燈：交握中亮
-    FLOORS.forEach(f => { pioLeds[f].material.emissive.setHex(e84on && f === s.oht.f ? 0x39ff6a : 0x000000); });
+    if (ohtM) {
+      ohtM.set(LM.GRIP_REST - drop * s.oht.h / LM.K, carry ? 1 : 0, carry ? clamp(s.oht.h * 5) : 1);   // 防墜板：吊具快收到頂才揮出
+      ohtM.roll(OHT_IN - s.oht.x);
+    }
+    // E84 光通訊器燈：交握中亮（天車停在哪個 Port 就亮哪個）；嵌進主模擬時由 e84on 直接指定 'B'／'C'
+    const pioOn = EMB ? e84on || '' : e84on ? (Math.abs(s.oht.x - TA_X) < 0.05 ? 'B' : 'C') : '';
+    PF.forEach(f => ['B', 'C'].forEach(k => { pioLeds[f][k].material.emissive.setHex(f === s.oht.f && k === pioOn ? 0x39ff6a : 0x000000); }));
+    // 轉向機：整節旋轉
+    PF.forEach(f => ['A', 'B', 'C'].forEach(k => { TRANS[f][k].rg.rotation.y = s.rot[f + k]; }));
     // FOUP
+    foup.rotation.y = s.fr;
     if (s.foup.m === 'cv') {
-      foupPos.set(s.foup.x, base(s.foup.f) + CV_TOP, 0);
-      if (cvAng[s.foup.f] !== s.foup.x) { cvAng[s.foup.f] = s.foup.x; setTrack(s.foup.f, s.foup.x); }   // 皮帶上段跟 FOUP 一起走
+      const { f, x, z } = s.foup;
+      foupPos.set(x, base(f) + CV_TOP, z);
+      RUNS.forEach(r => {                                            // 皮帶上段跟 FOUP 一起走
+        if (r.f !== f) return;
+        const al = r.axis === 'x' ? x : z, cr = r.axis === 'x' ? z : x;
+        if (Math.abs(cr - r.cross) > 0.3 || al < r.lo - 0.05 || al > r.hi + 0.05 || cvAng[r.id] === al) return;
+        cvAng[r.id] = al; setTrack(r.id, al);
+      });
+      ['A', 'B', 'C'].forEach(k => {                                 // 轉向機上的皮帶：沿那一節目前的方向
+        const u = TRANS[f][k], dx = x - u.x, dz = z - u.z, r = s.rot[f + k];
+        if (Math.abs(dx) > TS / 2 + 0.05 || Math.abs(dz) > TS / 2 + 0.05) return;
+        const al = dx * Math.cos(r) - dz * Math.sin(r);
+        if (cvAng[u.id] !== al) { cvAng[u.id] = al; setTrack(u.id, al); }
+      });
     }
     else if (s.foup.m === 'fork') foupPos.set(s.fy * HAND_X, cy + ft, 0);
-    else foupPos.set(PORT_X, ob + RAIL_Y + sink, s.oht.z);
+    else foupPos.set(s.oht.x, ob + RAIL_Y + sink, PZ);
     foup.position.copy(foupPos);
     foup.visible = s.foup.m !== 'oht' || oht.visible;
   }
-  // 每層的 E84 燈各自一個材質
-  FLOORS.forEach(f => { pioLeds[f].material = pioLeds[f].material.clone(); });
+
+  // ---------- 嵌進主模擬：不跑上面的固定流程，改由主模擬叫一趟一趟的搬送 ----------
+  //   out：主模擬的天車把 FOUP 放到 F0 的 C1 → 輸送帶送到 LD → 車廂載上 FU → 送到 FU 的 B1（上層的天車來取）
+  //   in ：FU 的 C1 上有一個要下來的 FOUP → 同樣的路線送到 F0 的 B1，給主模擬的天車取走
+  //   每一步跟上面 S 的動作一樣；狀態 s 一直留著（不是每幀從頭算），每一步開始時記下當時的狀態，這一步就從那裡內插過去
+  if (EMB) {
+    const F0 = EMB.floor, FU = EMB.upper;
+    let s = init(), q = [], cur = null, snap = null, el = 0, done = null;
+    s.cage = F0; s.oht.f = F0; s.foup = { m: 'none' };
+    const clone = o => JSON.parse(JSON.stringify(o));
+    const ST = (d, f) => ({ d, f });
+    const reset = F => ST(0.6, (s, p) => ['A', 'B', 'C'].forEach(k => { s.rot[F + k] = lerp(s.rot[F + k], k === 'C' ? RZ : 0, p); }));   // 轉向機轉回待命方向
+    const cageTo = F => ({ d: sn => 1.2 + 1.1 * Math.abs(sn.cage - F), f: (s, p) => { s.cage = lerp(s.cage, F, p); } });
+    const door = (F, open) => ST(1.6, (s, p) => { const c = open ? p : 1 - p; s.cd = c; s.fd[F] = c; });
+    // 只畫 F0 這一層：送上樓＝車廂載著 FOUP 升進天花板就結束；從樓上下來＝車廂（已經在上面）帶著 FOUP 降下來
+    const tripOut = () => [
+      reset(F0),
+      ST(3.8, (s, p) => route(s, F0, [[TC_X, PZ], [TC_X, TB_Z], { rot: ['C'], to: 0 }, [TA_X, TB_Z]], p)),
+      ST(3.6, (s, p) => route(s, F0, [[TA_X, TB_Z], { rot: ['B', 'A'], to: RZ }, [TA_X, 0]], p)),
+      ST(2.2, (s, p) => route(s, F0, [[TA_X, 0], { rot: ['A'], to: 0 }, [HAND_X, 0]], p)),
+      cageTo(F0), door(F0, 1),
+      ST(2, (s, p) => { s.fy = p; }),
+      ST(1.3, (s, p) => { s.foup = { m: 'fork' }; s.fz = p; }),
+      ST(2, (s, p) => { s.fy = 1 - p; }),
+      door(F0, 0), cageTo(FU),
+    ];
+    const tripIn = () => [
+      cageTo(FU),                                                       // 車廂停在本層的話，先空車上去
+      ST(0.05, s => { s.foup = { m: 'fork' }; s.fz = 1; s.fy = 0; s.fr = FOUP_R; }),
+      cageTo(F0), door(F0, 1),
+      ST(2, (s, p) => { s.fy = p; }),
+      ST(1.3, (s, p) => { s.fz = 1 - p; }),
+      ST(2.4, (s, p) => { s.foup = { m: 'cv', f: F0, x: HAND_X, z: 0 }; s.fy = p < .5 ? 1 - p * 2 : 0; const c = p < .5 ? 1 : 1 - (p - .5) * 2; s.cd = c; s.fd[F0] = c; }),
+      reset(F0),
+      ST(3.4, (s, p) => route(s, F0, [[HAND_X, 0], [TA_X, 0], { rot: ['A', 'B'], to: RZ }, [TA_X, TB_Z]], p)),
+      ST(2, (s, p) => route(s, F0, [[TA_X, TB_Z], [TA_X, PZ]], p)),
+    ];
+    let pio = '';
+    apply(s, '');
+    // 效能：這座 Lifter 有三千多個小零件，主模擬每個零件一次繪製呼叫會非常卡。
+    //   不會動的零件依材質合併成一個網格；會動的（車廂、叉子、門、轉向機、鏈條、配重、E84 燈）各自當一個單位，裡面不動的零件也合併
+    const dyn = new Set([cage, cageDoor, zCar, forkBase, forkMid, forkTop, cw, ...chainC, ...chainW, ...sprockets,
+      ...PF.map(f => floorDoors[f]), ...PF.flatMap(f => ['A', 'B', 'C'].map(k => TRANS[f][k].rg)), ...PF.flatMap(f => Object.values(pioLeds[f]))]);
+    const matKey = m => [m.type, m.color && m.color.getHex(), m.emissive && m.emissive.getHex(), m.emissiveIntensity, m.metalness, m.roughness,
+      m.transparent, m.opacity, m.side, m.depthWrite, m.map ? m.map.uuid : ''].join('|');
+    function mergeStatic(box0) {
+      box0.updateMatrixWorld(true);
+      const inv = new THREE.Matrix4().copy(box0.matrixWorld).invert(), bins = new Map(), gone = [];
+      (function walk(o) {
+        for (const c of o.children) {
+          if (dyn.has(c)) continue;
+          if (c.isMesh && !c.isInstancedMesh && !c.children.length && !Array.isArray(c.material)) {
+            const k = matKey(c.material); if (!bins.has(k)) bins.set(k, { mat: c.material, list: [] });
+            bins.get(k).list.push([c.geometry, new THREE.Matrix4().multiplyMatrices(inv, c.matrixWorld)]); gone.push(c);
+          } else walk(c);
+        }
+      })(box0);
+      gone.forEach(c => c.parent.remove(c));
+      bins.forEach(({ mat, list }) => {
+        const uv = !!mat.map, parts = list.map(([g, m]) => { const n = (g.index ? g.toNonIndexed() : g.clone()); if (!n.attributes.normal) n.computeVertexNormals(); n.applyMatrix4(m); return n; });
+        const cnt = parts.reduce((a, g) => a + g.attributes.position.count, 0), pos = new Float32Array(cnt * 3), nor = new Float32Array(cnt * 3), uvs = uv ? new Float32Array(cnt * 2) : null;
+        let o = 0;
+        parts.forEach(g => { const c = g.attributes.position.count; pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3);
+          if (uv && g.attributes.uv) uvs.set(g.attributes.uv.array, o * 2); o += c; g.dispose(); });
+        const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+        if (uv) geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+        const m = new THREE.Mesh(geo, mat); m.castShadow = !mat.transparent; m.receiveShadow = true; box0.add(m);
+      });
+    }
+    [scene, ...dyn].forEach(o => { if (!o.isMesh) mergeStatic(o); });
+    EMB.api = {
+      geo: { PZ, SH, TA_X, TC_X, CV_TOP, RAIL_Y, TOP, FOUP_R, base, F0, FU },
+      busy: () => !!cur || q.length > 0,
+      // 給「系統功能」顯示：車廂在哪一層（小數＝移動中）、本層樓層門開度、FOUP 在哪（cv 輸送帶／fork 車廂裡／none）
+      state: () => ({ cage: s.cage, door: s.fd[F0] || 0, foup: s.foup.m, x: s.foup.x }),
+      // kind 'out'：FOUP 在 F0 的 C1，送上樓；'in'：從樓上帶一個 FOUP 下來送到 F0 的 B1。走完呼叫 cb
+      start(kind, cb) {
+        if (kind === 'out') { s.foup = { m: 'cv', f: F0, x: TC_X, z: PZ }; s.fr = FOUP_R; q = tripOut(); }
+        else { s.foup = { m: 'none' }; q = tripIn(); }
+        cur = null; done = cb;
+      },
+      clear() { s.foup = { m: 'none' }; },
+      // 井道外板：true＝實心鋼板（實際設備的樣子），false＝透明網板（像 lifter.html，看得到裡面的車廂）
+      shaftSolid(on) {
+        const sp = []; scene.traverse(o => { if (o.isMesh && o.material.userData && o.material.userData.shaft) sp.push(o); });   // 合併之後的網格
+        sp.forEach(p => {
+          const m = p.material, u = m.userData;
+          if (!u.map0) u.map0 = m.map;
+          m.map = on ? null : u.map0; m.color.set(on ? 0xa9b2ba : 0xffffff);
+          m.transparent = !on; m.depthWrite = on; m.metalness = on ? 0.35 : 0; m.roughness = on ? 0.55 : 0.8;
+          p.castShadow = on; m.needsUpdate = true;
+        });
+      },
+      pio(k) { pio = k; },                                                // 主模擬天車在 C1／B1 交握中：亮那個 Port 的 E84 燈
+      // FOUP 在 Lifter 區域座標的位置與朝向；沒有 FOUP 時 null；在車廂裡、車廂升進天花板時 hidden
+      foup: () => s.foup.m === 'none' ? null : { p: foupPos, r: s.fr, hidden: s.foup.m === 'fork' && foupPos.y + 0.2 > CUT },   // FOUP 一半以上進到天花板就不畫（主模擬的 FOUP 不能裁切）
+      tick(dt) {
+        if (!cur && q.length) { cur = q.shift(); snap = clone(s); el = 0; cur.dd = typeof cur.d === 'function' ? cur.d(snap) : cur.d; }
+        if (cur) {
+          el += dt; const p = clamp(el / cur.dd);
+          s = clone(snap); cur.f(s, ease(p));
+          if (p >= 1) { cur = null; if (!q.length && done) { const d = done; done = null; d(); } }
+        }
+        apply(s, pio);
+      },
+    };
+    return;
+  }
 
   // ---------- 介面 ----------
   const $ = id => document.getElementById(id);
@@ -497,7 +855,7 @@
   const views = {
     all: () => flyTo(new THREE.Vector3(24, 19, 27), new THREE.Vector3(1.5, 11, 0)),
     side: () => flyTo(new THREE.Vector3(2, 12, 30), new THREE.Vector3(2, 12, 0)),
-    top: () => { const y = base(shown >= 13 ? 8 : 6); flyTo(new THREE.Vector3(2.2, y + 9, 0.01), new THREE.Vector3(2.2, y + 2.5, 0)); },
+    top: () => { const y = base(shown >= S.findIndex(x => x.t.includes('開到 8F')) ? 8 : 6), cx = (LD0 + TC_X) / 2, cz = PE / 2 - 0.3; flyTo(new THREE.Vector3(cx, y + 10, cz + 0.01), new THREE.Vector3(cx, y + 2.5, cz)); },
     follow: () => flyTo(foupPos.clone().add(new THREE.Vector3(3.6, 0.5, 4.8)), foupPos.clone())
   };
   const vb = { all: $('vAll'), follow: $('vFollow'), side: $('vSide'), top: $('vTop') };
@@ -516,7 +874,9 @@
   function loop(now) {
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
     if (play) { t += dt * spd; if (t >= tot + 1.5) t = 0; }
-    const r = state(Math.min(t, tot - 0.001)), on = e84Of(r);
+    const r = state(Math.min(t, tot - 0.001));
+    // 操作面板（js/lifter_hmi.js）：手動操作時用面板自己的狀態取代流程的狀態
+    const man = window.LIFTER && LIFTER.hook ? LIFTER.hook(r, dt) : false, on = man ? [] : e84Of(r);
     prevFoup.copy(foupPos);
     apply(r.s, on.length > 0); ui(r, on);
     if (fly) {
@@ -530,8 +890,15 @@
     }
     controls.update();
     renderer.render(scene, camera);
+    if (window.LIFTER && LIFTER.post) LIFTER.post();                  // 操作箱螢幕（CSS3D）跟著同一台相機畫
     requestAnimationFrame(loop);
   }
   requestAnimationFrame(loop);
-  window.LIFTER = { state, S, get t() { return t; }, set t(v) { t = v; }, setPlay, camera, controls, scene, foup, cage };
+  window.LIFTER = { state, S, starts, tot, get t() { return t; }, set t(v) { t = v; }, get play() { return play; }, setPlay, camera, controls, scene, foup, cage,
+    get C0() { return C0; }, set C0(v) { C0 = v; }, FLOORS, SIG, HAND_X, opBoxes, canvas: cv, hook: null, post: null,
+    // 操作箱觸控螢幕的中心（螢幕面朝 +x）和大小（公尺）
+    opScreen: f => ({ x: OPB_X + OPB_D / 2 + 0.0046, y: base(f) + OPB_Y + OPS.dy, z: OPB_Z, w: OPS.w, h: OPS.h }),
+    fly: (p, tg, dur) => { view = ''; Object.keys(vb).forEach(j => vb[j].classList.remove('on')); flyTo(p, tg, dur); } };
+  // 操作面板
+  const hs = document.createElement('script'); hs.src = 'js/lifter_hmi.js' + (location.protocol === 'file:' ? '' : '?t=' + Date.now()); document.body.appendChild(hs);
 })();

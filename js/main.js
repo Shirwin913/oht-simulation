@@ -18,6 +18,7 @@ function updateVisuals(t) {
     else if (['docking','processing','undocking'].includes(f.state)) setLed(p.ledMat, C.green, 1.1);
     else if (f.state === 'ready') setLed(p.ledMat, C.amber, 1.4 * pulse);
     else if (f.state === 'ntbOut') setLed(p.ledMat, C.amber, 1.4 * pulse);
+    else if (f.state === 'lifterOut') setLed(p.ledMat, C.cyan, 1.1);                 // 放上 Lifter LD：等輸送段接走
     else if (f.state === 'buffered') setLed(p.ledMat, C.purple, 1.2);
     else setLed(p.ledMat, C.off, 0);
   }
@@ -100,7 +101,7 @@ function loop(now) {
   if (!paused) {
     const sd = dt * speed, n = Math.max(1, Math.ceil(sd / 0.04)), h = sd / n;
     for (let i = 0; i < n; i++) {
-      simTime += h; stepPorts(h); ntbTick(h); stepVehicles(h); commTick(h); hmiTick(h); eventTick();
+      simTime += h; stepPorts(h); ntbTick(h); lifterTick(h); stepVehicles(h); commTick(h); hmiTick(h); eventTick();
       dispT += h; if (dispT >= 0.5) { dispT = 0; dispatch(); }
     }
   }
@@ -111,6 +112,7 @@ function loop(now) {
   mtlScreens(dt);                                                       // 維修區控制箱的 MTL 觸控螢幕
   alarmTick(paused ? 0 : dt * speed);
   updateLabelLod(dt);
+  lifterLod(dt);                                                        // 跨樓層 Lifter：遠的時候不畫細節（lifter_station.js）
   if (walkOn) walkTick(dt);                                             // 人員視角：自己控制鏡頭
   else {
     if (orbitAnim) orbitFlyTick(dt);                                    // 從人員視角回俯瞰：慢慢飛回去（walk.js）

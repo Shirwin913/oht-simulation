@@ -5,6 +5,7 @@ const $ = id => document.getElementById(id);
 let lastStock = -1;
 function updateUI() {
   updateNtbUI();
+  updateLifterUI();
   updateProcessUI();
   $('simTime').textContent = fmt(simTime);
   $('done').textContent = completed;
@@ -96,6 +97,10 @@ $('dispMode').onchange = e => { DISPATCH_MODE = e.target.value; log(DISPATCH_MOD
 $('btnHot').onclick = () => { insertHotLot(); updateUI(); };
 $('btnPriInfo').onclick = () => openInfoGroup('traffic');
 $('gfxLevel').value = GFX.pref;
+$('realLight').checked = REAL.on; applyRealLight(REAL.on);                // 寫實光影：記在這台電腦的瀏覽器裡
+$('realLight').onchange = e => { applyRealLight(e.target.checked); try { localStorage.setItem('ohtRealLight', e.target.checked ? '1' : '0'); } catch (er) {} };
+$('lifterSee').checked = !lifterSolid;
+$('lifterSee').onchange = e => { lifterSetSolid(!e.target.checked); try { localStorage.setItem('ohtLifterSee', e.target.checked ? '1' : '0'); } catch (er) {} };
 $('idleSlow').checked = IDLE.on;
 $('idleSlow').onchange = e => { IDLE.on = e.target.checked; IDLE.last = performance.now(); try { localStorage.setItem('ohtIdleSlow', IDLE.on ? '1' : '0'); } catch (er) {} };
 $('gfxLevel').onchange = e => {                                         // 畫質：記在這台電腦的瀏覽器裡，下次開也用同樣設定

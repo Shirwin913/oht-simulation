@@ -1,0 +1,192 @@
+// lifter_station.js — 把 lifter.html 那座跨樓層 Lifter 放進主場景（A→C 連接線西側那片空地）
+//   外觀和機構動作直接用 js/lifter3d.js（嵌入模式：畫進 LIFTER_EMBED.root，不建自己的畫布），這裡負責：
+//   ・擺位置：lifter3d 的尺寸是配合縮小 K 倍的天車／FOUP 畫的，放大 1/K 倍才跟主模擬一樣大；
+//     6F 的天車軌道（區域 x 方向、z = PZ）對準主場景的連接線，主模擬的地板＝6F 樓板
+//   ・兩個 Port 接進主模擬：6F 的 C1（天車放貨 → 送上 8F）、6F 的 B1（8F 送下來的貨 → 天車取走），取放都要 E84 交握
+//   ・叫貨：每隔一段時間從儲格叫一個 FOUP 送上樓；也每隔一段時間從 8F 送一個 FOUP 下來（之後跟 NTB 投貨一樣派車）
+//   載入順序：lifter_station.js（設定 LIFTER_EMBED）→ lifter3d.js（建模型）→ factory.js 呼叫 makeLifterStation()
+const LIFTER_K = 0.56;                                   // 跟 js/lifter_models.js 的 K 一樣（lifter.html 的天車、FOUP 縮小倍數）
+// 只畫 6F（主模擬這一層）；8F 是送去／送來的樓層（不畫）。井道畫到主場景天花板（STB 吊桿頂 10.5 m），上面切掉：車廂看起來是穿過天花板到上層
+const LIFTER_CEIL = 10.5;
+window.LIFTER_EMBED = { root: new THREE.Group(), floor: 6, upper: 8, K: LIFTER_K, railY: H, ceilY: LIFTER_CEIL };
+const lifters = [];
+const LFT = { z0: 10, outEvery: 80, inEvery: 95, auto: true };   // z0：井道中心的世界 z；平均每隔幾秒叫貨上樓／送貨下來；auto：自動叫貨（「系統功能」可關）
+const lftHide = new THREE.Matrix4(); lftHide.elements.fill(0);   // elements[15]=0：FOUP 不畫（foup.js 當成隱藏）
+
+function makeLifterStation() {
+  const E = window.LIFTER_EMBED, api = E.api;
+  if (!api) return;                                       // lifter3d.js 沒載入
+  const link = links.find(l => l.kind === 'south' && /^A→C/.test(l.name)) || links.find(l => l.kind === 'south');
+  if (!link) return;
+  const seg = link.seg, S = 1 / LIFTER_K, G = api.geo, X0 = seg.at(seg.len / 2)[0];
+  // 區域 → 世界：轉 90°（區域 x → 世界 -z、區域 z → 世界 +x），放大 S 倍；區域 z = PZ 落在連接線上，
+  //   高度讓 6F 的天車軌道（RAIL_Y）對準主場景的軌道（H）：輸送帶頂面離軌道的距離跟 lifter.html 一樣，天車才不會掃到平台上的 FOUP
+  //   （6F 樓板因此在主場景地板下面一點點，看不到）
+  const root = E.root, oy = H - S * (G.base(G.F0) + G.RAIL_Y);
+  root.scale.setScalar(S); root.rotation.y = Math.PI / 2;
+  root.position.set(X0 - S * G.PZ, oy, LFT.z0);
+  scene.add(root); root.updateMatrixWorld(true);
+  root.traverse(o => { if (o.isMesh) o.receiveShadow = true; });
+  // 天花板裁切面：Lifter 的材質都只畫天花板以下（車廂、鏈條、井道上半截穿過天花板的部分會被切掉）
+  const clip = [new THREE.Plane(new THREE.Vector3(0, -1, 0), LIFTER_CEIL)];
+  renderer.localClippingEnabled = true;
+  root.traverse(o => { if (o.material) [].concat(o.material).forEach(m => { m.clippingPlanes = clip; }); });
+  // 井口：主場景地板在井道範圍挖空（模板測試：井口四邊形先在模板寫 1，地板只畫模板不是 1 的地方），看下去是井坑
+  const hw = S * (G.SH + 0.15), holeM = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false,
+    stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
+  const hole = new THREE.Mesh(new THREE.PlaneGeometry(2 * hw, 2 * hw), holeM);
+  hole.rotation.x = -Math.PI / 2; hole.position.set(root.position.x, 0.003, LFT.z0); hole.renderOrder = -100; scene.add(hole);
+  Object.assign(floor.material, { stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc,
+    stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp });
+  floor.material.needsUpdate = true;
+  lifterSetSolid(lifterSolid);
+  const owner = { type: 'lifter', name: 'LFT01', ports: [], x: X0 - S * G.PZ, z: LFT.z0, seg };
+  const top = H - S * (G.RAIL_Y - G.CV_TOP), rot = Math.PI / 2 + G.FOUP_R;
+  const dAt = z => { let best = 0, e0 = Infinity; for (let d = 0; d <= seg.len; d += 0.01) { const e = Math.abs(seg.at(d)[1] - z); if (e < e0) { e0 = e; best = d; } } return best; };
+  const mk = (lx, name, dir) => {
+    const z = LFT.z0 - S * lx;
+    const p = addPort(seg, dAt(z), 0, top, owner, `${owner.name}-${name}`, -1, portLeds.add(scene, X0 + 0.62, top - 0.28, z));   // 狀態燈條：輸送帶外側
+    p.rot = rot; p.lifterDir = dir; p.moduleId = name; return p;
+  };
+  const out = mk(G.TC_X, 'C1', 'out'), inn = mk(G.TA_X, 'B1', 'in');
+  const lb = makeLabel(`${owner.name} 跨樓層 Lifter（6F ⇄ 8F）`, { scale: 1.2 }); lb.position.set(X0 - S * G.PZ, LIFTER_CEIL + 1.0, LFT.z0); scene.add(lb); labels.push(lb);
+  lifters.push({ owner, api, root, out, in: inn, f: null, mode: null, outT: 25, inT: 45, sent: 0, recv: 0 });
+}
+
+// 井道外板：預設實心（實際設備不是透明的），「設定」裡可以切成透明網板看裡面的車廂
+let lifterSolid = true;
+try { lifterSolid = localStorage.getItem('ohtLifterSee') !== '1'; } catch (er) {}
+function lifterSetSolid(on) {
+  lifterSolid = on;
+  const api = window.LIFTER_EMBED && window.LIFTER_EMBED.api; if (api) api.shaftSolid(on);
+}
+// 遠近顯示：鏡頭離 Lifter 遠的時候，名牌、皮帶接頭、Port 框線、半透明網板都不畫（看不到細節，省繪製次數）
+let lifterLodT = 0;
+function lifterLod(dt) {
+  lifterLodT += dt; if (lifterLodT < 0.3) return; lifterLodT = 0;
+  for (const L of lifters) {
+    if (!L.fine) { L.fine = []; L.root.traverse(o => { if (o.isSprite || o.isLine || o.isInstancedMesh || (o.isMesh && o.material.transparent && !o.material.userData.shaft)) L.fine.push(o); }); }   // 井道外板不算（實心時遠看也要在）
+    const near = camera.position.distanceTo(_lv.set(L.owner.x, Math.min(camera.position.y, 20), L.owner.z)) < 65;
+    if (near !== L.near) { L.near = near; L.fine.forEach(o => { o.visible = near; }); }
+  }
+}
+// 主模擬的 FOUP 跟著 Lifter 裡的位置走
+const _lv = new THREE.Vector3(), _lm = new THREE.Matrix4(), _lq = new THREE.Quaternion(), _le = new THREE.Euler(), _ls = new THREE.Vector3(1, 1, 1);
+function lifterSyncFoup(L) {
+  const at = L.api.foup(); if (!at || !L.f) return;
+  if (at.hidden) { if (!L.fHidden) { L.fHidden = true; L.f.lodFar = true; setFoupMatrix(L.f, lftHide); nearSlot(L.f, false); } return; }   // 在車廂裡、車廂在天花板上面
+  L.fHidden = false;
+  _lv.copy(at.p).applyMatrix4(L.root.matrixWorld);
+  L.f.rot = Math.PI / 2 + at.r;
+  _lm.compose(_lv, _lq.setFromEuler(_le.set(0, L.f.rot, 0)), _ls);
+  setFoupMatrix(L.f, _lm);
+}
+// FOUP 離開這層（上層的天車取走）：從畫面上拿掉，位置還給 FOUP 池
+function lifterRemoveFoup(f) {
+  f.lodFar = true; setFoupMatrix(f, lftHide); nearSlot(f, false);
+  FB.foups.delete(f.idx); FB.free.push(f.idx);
+  f.state = 'gone'; f.port = null; f.job = null;
+}
+// 8F 要送下來的新 FOUP（還不屬於任何 Port）
+function lifterNewFoup() {
+  if (!FB.free.length && FB.used >= FOUP_MAX) return null;
+  const idx = FB.free.length ? FB.free.pop() : FB.used++;
+  const f = { empty: false, id: 'LOT' + String(++foupSeq).padStart(4, '0'), idx, state: 'lifterCv', timer: 0, job: null, port: null, carrier: null, rot: 0, localRot: 0 };
+  const r = rndD(); f.pri = r < 0.03 ? 2 : r < 0.15 ? 1 : 0;
+  setFoupTag(f); return f;
+}
+// 天車把 FOUP 放到 C1（simulation.js／hmi.js 放貨完成時呼叫）
+function lifterReceived(port, f) {
+  f.state = 'lifterOut'; delete f.outputKind; f.storageWaitingSince = null;
+  log(`🛗 ${f.id} 放上 ${port.name}，等 Lifter 送上 8F`);
+}
+// 叫一個儲格裡的 FOUP 送上樓：從離 C1 最近的幾格裡挑一個，派天車送過來
+function lifterRequestOut(L) {
+  const p = L.out;
+  if (L.owner.down) return 'Lifter 停機中';
+  if (p.foup || p.reserved || p.e84 || jobs.some(j => j.to === p)) return `${p.name} 已經有貨或天車正在送貨過來`;
+  if (!usable(p)) return `${p.name} 目前不能用`;
+  const cand = ports.filter(q => q.owner.type === 'stb' && q.foup && !q.foup.empty && !q.foup.job && !q.foup.unreported && !q.reserved
+    && (q.foup.state === 'buffered' || q.foup.state === 'ready') && usable(q)).map(q => [routeDist(q, p), q]).filter(x => x[0] < Infinity).sort((a, b) => a[0] - b[0]).slice(0, 8);
+  if (!cand.length) return '附近儲格沒有可以送的 FOUP';
+  const from = cand[Math.floor(rndD() * cand.length)][1], f = from.foup;
+  p.reserved = true; f.state = 'ready';
+  const job = { id: ++jobSeq, from, to: p, foup: f, created: simTime, vehicle: null, pri: f.pri || 0 };
+  f.job = job; jobs.push(job);
+  log(`🛗 ${f.id} 要送上 8F：${from.name} → ${p.name}`);
+  return `已派車：${f.id} 從 ${from.name} 送到 ${p.name}，放上後送上 8F`;
+}
+function lifterTick(dt) {
+  for (const L of lifters) {
+    const P1 = L.out, P2 = L.in;
+    if (!L.owner.down) {
+      if (LFT.auto) { L.outT -= dt; L.inT -= dt; }
+      if (LFT.auto && L.outT <= 0) { L.outT = LFT.outEvery * (0.6 + 0.8 * rndD()); lifterRequestOut(L); }
+      if (L.forceIn) { L.inT = 0; }
+      if (!L.mode && P1.foup && P1.foup.state === 'lifterOut' && !P1.e84) {           // C1 上有貨、天車已離開：送上 8F
+        const f = P1.foup; P1.foup = null; f.port = null; f.state = 'lifterCv';
+        L.f = f; L.mode = 'out';
+        L.api.start('out', () => {                                                    // 車廂升進天花板：送上 8F 了
+          log(`🛗 ${L.f.id} 已送上 8F，離開本層`);
+          lifterRemoveFoup(L.f); L.f = null; L.mode = null; L.api.clear(); L.sent++;
+        });
+      } else if (!L.mode && L.inT <= 0 && !P2.foup && !P2.reserved && !P2.e84 && !(P1.foup && P1.foup.state === 'lifterOut')) {   // 從 8F 送一個下來
+        const f = lifterNewFoup();
+        L.inT = LFT.inEvery * (0.6 + 0.8 * rndD()); L.forceIn = false;
+        if (f) {
+          L.f = f; L.mode = 'in'; P2.reserved = true;
+          log(`🛗 8F 的 ${f.id} 要送下來到 ${P2.name}`);
+          L.api.start('in', () => {
+            const g = L.f; L.f = null; L.mode = null; L.api.clear();
+            placeFoupAt(g, P2); P2.foup = g; g.port = P2; g.state = 'ready'; g.job = null; P2.reserved = false; L.recv++;
+            log(`🛗 ${g.id} 到 ${P2.name}，等派車`);
+          });
+        }
+      }
+      L.api.tick(dt);
+    }
+    // C1／B1 上的主模擬天車在交握：亮 Lifter 那一節的 E84 光通訊器
+    L.api.pio(P1.e84 ? 'C' : P2.e84 ? 'B' : '');
+    lifterSyncFoup(L);
+  }
+}
+
+// ================== 「系統功能」的 Lifter 卡片 ==================
+function lifterMsg(t) { const el = document.getElementById('lftMessage'); if (el) el.textContent = t || ''; }
+function lifterPortText(p) {
+  const f = p.foup;
+  if (f) return `${f.id}${f.state === 'lifterOut' ? (p.e84 ? ' · 天車放貨中' : ' · 等 Lifter 送上 8F') : f.job ? ' · 天車來取中' : ' · 等派車取走'}`;
+  if (p.e84) return 'E84 交握中';
+  if (p.reserved || jobs.some(j => j.to === p)) return '天車送貨過來中／已預約';
+  return '空閒';
+}
+function updateLifterUI() {
+  const el = document.getElementById('lftInfo'), L = lifters[0]; if (!el || !L) return;
+  const st = L.api.state(), F0 = L.api.geo.F0, up = st.cage > F0 + 0.98;
+  const cage = Math.abs(st.cage - F0) < 0.02 ? `停在 ${F0}F${st.door > 0.98 ? '（樓層門開）' : st.door > 0.02 ? '（樓層門開關中）' : ''}`
+    : up ? `在 ${Math.round(st.cage)}F（上層）` : `移動中（約 ${st.cage.toFixed(1)}F）`;
+  const act = L.owner.down ? '停機中' : L.mode === 'out' ? `把 ${L.f ? L.f.id : 'FOUP'} 送上 8F` : L.mode === 'in' ? `把 ${L.f ? L.f.id : 'FOUP'} 從 8F 送下來` : '待命';
+  el.innerHTML = `<div><b>狀態</b>：${act} · 車廂${cage}</div>`
+    + `<div><b>${L.out.name}（送上樓）</b>：${lifterPortText(L.out)}</div>`
+    + `<div><b>${L.in.name}（從樓上下來）</b>：${lifterPortText(L.in)}</div>`
+    + `<div class="mut">累計送上 8F ${L.sent} 個／從 8F 收到 ${L.recv} 個${LFT.auto ? ` · 下次自動：送上約 ${Math.max(0, L.outT).toFixed(0)} 秒、下來約 ${Math.max(0, L.inT).toFixed(0)} 秒後` : ' · 自動叫貨已關閉'}</div>`;
+}
+{
+  const $l = id => document.getElementById(id);
+  $l('lftView').onclick = () => { const L = lifters[0]; if (!L) return; setFollow(null); if (walkOn) exitWalk(); orbitFly(new THREE.Vector3(L.owner.x + 16, 13, L.owner.z - 18), new THREE.Vector3(L.owner.x - 2, 5, L.owner.z - 4)); };
+  $l('lftDetail').onclick = () => window.open('lifter.html', '_blank');
+  $l('lftOut').onclick = () => { const L = lifters[0]; if (L) lifterMsg(lifterRequestOut(L)); };
+  $l('lftIn').onclick = () => {
+    const L = lifters[0]; if (!L) return;
+    if (L.owner.down) return lifterMsg('Lifter 停機中');
+    if (L.in.foup || L.in.reserved) return lifterMsg(`${L.in.name} 上還有貨，等天車取走再送下來`);
+    L.forceIn = true; lifterMsg(L.mode ? '排隊中：目前這一趟做完就從 8F 送一個下來' : '8F 送一個 FOUP 下來中');
+  };
+  $l('lftAuto').onchange = e => { LFT.auto = e.target.checked; log(LFT.auto ? '🛗 Lifter 自動叫貨：開' : '🛗 Lifter 自動叫貨：關'); };
+  [['lftOutEvery', 'outEvery'], ['lftInEvery', 'inEvery']].forEach(([id, k]) => {
+    $l(id).oninput = e => {
+      LFT[k] = +e.target.value; $l(id + 'Val').textContent = LFT[k] + ' 秒';
+      const L = lifters[0]; if (L) { const t = k === 'outEvery' ? 'outT' : 'inT'; L[t] = Math.min(L[t], LFT[k]); }   // 間隔調短：馬上生效
+    };
+  });
+}

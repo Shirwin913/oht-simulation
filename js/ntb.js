@@ -57,6 +57,62 @@ if (NTB_GLB && THREE.GLTFLoader) new THREE.GLTFLoader().load(NTB_GLB_URL, gltf =
     }
     m.matrixAutoUpdate = false; m.matrix.copy(o.matrixWorld); m.castShadow = m.receiveShadow = true; tpl.add(m);
   });
+  // 模型的圓柱、弧面是平面著色（每一面一個法線），看起來一條一條的；同一個點、面方向相差 40° 以內的法線取平均，圓的地方就變平滑，方塊的直角照舊
+  const smoothCache = new Map();
+  const smoothModel = geo => {
+    if (smoothCache.has(geo)) return smoothCache.get(geo);
+    const g = geo.index ? geo.toNonIndexed() : geo.clone(), p = g.attributes.position, n = g.attributes.normal, cos = Math.cos(40 * Math.PI / 180);
+    const fn = [], A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), groups = new Map();
+    for (let t = 0; t < p.count; t += 3) {
+      A.fromBufferAttribute(p, t); B.fromBufferAttribute(p, t + 1); C.fromBufferAttribute(p, t + 2);
+      let f = B.sub(A).cross(C.sub(A)).clone();
+      if (f.lengthSq() < 1e-30) f = null;                                // 退化的三角形（例如車床體正中心）不算
+      else { f.normalize(); if (n && f.dot(A.fromBufferAttribute(n, t)) < 0) f.negate(); }   // 跟模型原本的法線同一側（不管三角形頂點順序）
+      fn.push(f, f, f);
+    }
+    for (let i = 0; i < p.count; i++) { const k = `${Math.round(p.getX(i) * 1e6)},${Math.round(p.getY(i) * 1e6)},${Math.round(p.getZ(i) * 1e6)}`; (groups.get(k) || groups.set(k, []).get(k)).push(i); }
+    const out = new Float32Array(p.count * 3), s = new THREE.Vector3();
+    for (const list of groups.values()) for (const i of list) {
+      s.set(0, 0, 0); for (const j of list) if (fn[j] && (!fn[i] || fn[i].dot(fn[j]) >= cos)) s.add(fn[j]);
+      if (s.lengthSq() === 0) s.set(n ? n.getX(i) : 0, n ? n.getY(i) : 1, n ? n.getZ(i) : 0);
+      s.normalize(); out.set([s.x, s.y, s.z], i * 3); }
+    g.setAttribute('normal', new THREE.BufferAttribute(out, 3));
+    smoothCache.set(geo, g); return g;
+  };
+  // EMO 緊急按鈕：模型的紅色按鈕、底座和外圍護圈面數很少，邊緣一格一格的；換成程式畫的圓滑版本（同位置、同大小、同材質）
+  const emoParts = ['Mesh008', 'Mesh008_1', 'polySurface6'].map(n => tpl.children.find(m => m.name === n));
+  if (emoParts.every(Boolean)) {
+    const [stemM, btnM, ringM] = emoParts, EX = -0.11783, EY = 0.14847, EZ = 0.03619;   // 面板正面 z=0.03619、按鈕中心
+    // 紅色蘑菇頭：側面略往外鼓、頂面微凸、邊緣圓角（繞 y 軸車出來，再轉成朝 +z）
+    const head = new THREE.LatheGeometry([[0.0019, 0], [0.0019, 0.0007], [0.00245, 0.00085], [0.00266, 0.0012], [0.00268, 0.0016], [0.0026, 0.0020], [0.0023, 0.00232], [0.0015, 0.00246], [0, 0.0025]]
+      .map(([r, y]) => new THREE.Vector2(r, y)), 64);
+    head.rotateX(Math.PI / 2); head.translate(EX, EY, EZ);
+    const stem = new THREE.CylinderGeometry(0.00205, 0.00205, 0.0008, 48); stem.rotateX(Math.PI / 2); stem.translate(EX, EY, EZ + 0.0004);
+    // 外圍護圈：一整圈完整的圓環（不留缺口），斷面是外側斜、頂端圓弧、內側直下的護圈形狀，同樣用車床體做得很圓
+    const ringGeo = new THREE.LatheGeometry([[0.00405, 0], [0.00405, 0.0016], [0.0042, 0.00205], [0.00445, 0.0022], [0.0047, 0.00205], [0.00488, 0.0016], [0.0050, 0.0008], [0.00505, 0]]
+      .map(([r, y]) => new THREE.Vector2(r, y)), 96);
+    ringGeo.rotateX(Math.PI / 2); ringGeo.translate(EX, EY, EZ);
+    [[stemM, stem], [btnM, head], [ringM, ringGeo]].forEach(([m, g]) => { m.geometry = g; m.matrix.identity(); m.castShadow = false; });   // 小零件不投影：陰影貼圖解析度不夠，會在面板上拖出一條條的斜紋
+  }
+  tpl.children.forEach(m => { if (m.geometry && m.geometry.attributes.position) m.geometry = smoothModel(m.geometry); });
+  // 光閘：拿模型左格的兩根光閘柱當樣板（左柱 Mesh025＋燈 Plane007～012、右柱 Mesh032＋燈 Plane013～018），
+  //   換成「柱子底部中心＝原點、單位公尺」的幾何，放到每台機台 Load Port 的光閘位置（factory.js lcPostSpots）；
+  //   指示燈換進 lcDotL／lcDotR（每個 Port 各自綠／紅），模型自己的燈全部藏起來（NTB 也改用 lcDot，被擋到時才會變紅）
+  { const S = PORT_TOP / (0.113 - 0.024), byName = n => tpl.children.find(m => m.name === n);
+    const plane = i => `Plane${String(i).padStart(3, '0')}`;
+    const toLocal = (m, ax, dx = 0, dz = 0) => m.geometry.clone().applyMatrix4(m.matrix).translate(-ax + dx, -0.024, -0.037 + dz).scale(S, S, S);
+    const sides = [[-0.084115, 'Mesh025', 7, 0.00012], [-0.014735, 'Mesh032', 13, -0.00012]].map(([ax, post, d0, dx], si) => {
+      const parts = [post, post + '_1', post + '_2'].map(byName);
+      if (parts.some(m => !m)) return null;
+      const dots = makeBatch(); for (let i = d0; i < d0 + 6; i++) { const m = byName(plane(i)); if (m) dots.add(toLocal(m, ax, dx), 0xffffff, null, 0, 0, 0); }   // 燈往柱面外推一點點，不跟柱面疊在一起閃
+      const bank = si ? lcDotR : lcDotL; bank.im.geometry.dispose(); bank.im.geometry = dots.geometry(); bank.im.material.side = THREE.DoubleSide;
+      const face = si ? lcFaceR : lcFaceL; face.im.geometry = toLocal(parts[0], ax, 0, 0.00008); face.im.material.side = THREE.DoubleSide;   // 正面飾板（原本白色）改成燈條，往外推一點點不跟柱面疊在一起閃
+      return parts.slice(1).map(m => ({ geo: toLocal(m, ax), material: m.material }));
+    });
+    ['Mesh025', 'Mesh032', 'Mesh033', 'Mesh030'].forEach(n => { const m = byName(n); if (m) m.visible = false; });   // NTB 自己四根光閘柱的白色飾板也換成燈條（lcFace）
+    if (sides.every(Boolean)) buildLcPosts(sides); else buildLcPosts(lcFallback());
+    for (let i = 7; i <= 30; i++) { const m = byName(plane(i)); if (m) m.visible = false; }
+    const r = byName('LightSectionR'); if (r) r.visible = false; }
   // 模型座標：台面頂 y=0.113、台體底 y=0.024、兩格台面中心 x=-0.049／0.024、前面光幕 z=0.037
   const s = PORT_TOP / (0.113 - 0.024), gx = -(-0.049 + 0.024) / 2;
   ntbs.forEach(st => {
@@ -82,7 +138,9 @@ if (NTB_GLB && THREE.GLTFLoader) new THREE.GLTFLoader().load(NTB_GLB_URL, gltf =
     });
     if (st.tower.some(x => !x)) st.tower = null;
   });
-}, undefined, e => console.warn('NTB 模型載入失敗，沿用原本的樣子', e));
+}, undefined, e => { console.warn('NTB 模型載入失敗，沿用原本的樣子', e); buildLcPosts(lcFallback()); });
+// 模型載不到時的光閘柱：原本的方柱（燈條 lcDot 本來就是原本燈條的外形）
+function lcFallback() { const side = [{ geo: G.lcPost.clone().translate(0, 1.4225, 0), material: mat(0x2b3036) }]; return [side, side]; }
 const ntbDoorText =p => p.gate >= .999 ? '窗門已降下／可投取貨' : p.gate <= .001 ? '窗門升起／封閉' : '窗門升降中';
 function ntbTake(p) {
   if (p.ntbDirection !== 'out') return ntbMessage('這是投貨座；只能從取貨座取走 FOUP');

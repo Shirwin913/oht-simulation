@@ -26,6 +26,8 @@ const UNIT_DY = 0.07;     // 模型的側移＋捲揚單元往上移一點，接
 const GRIP_REST = OHT_MODEL.meta.gripRest + UNIT_DY; // 夾爪收起位置（車體座標，照模型夾爪底面，約 -0.86）
 // 捲揚要放多深才能把 FOUP 放到某個 Port 上
 const hoistDepth = port => GRIP_REST - (port.top + FOUP_OFF - H);
+// 取放前要先做 E84 交握的 Port：機台 Load Port、NTB、跨樓層 Lifter 的 LD（STB 是被動儲格，不用）
+const e84Port = p => !!p && (p.owner.type === 'machine' || p.owner.type === 'ntb' || p.owner.type === 'lifter');
 
 let xray = false;   // 透視模式
 let VMAX = 3.5, speed = 2, procTime = 1500, paused = false, showLabels = true;

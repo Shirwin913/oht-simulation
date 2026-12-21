@@ -327,6 +327,20 @@ function useModelFoup(gltf) {
   solid.add(part(tri.base), 0x303438, null, 0, 0, 0);                    // 底座照模型原樣（2.1 cm 厚）；Port 上的定位 pin 已縮到 1.4 cm 高，藏得進底座下面
   solid.add(flangeGeo, 0x6e757a, null, 0, 0, 0);
   solid.add(new THREE.CylinderGeometry(.03, .03, .004, 24), 0x4a5056, null, 0, .672, 0);   // 凹孔底
+  // 內部晶圓槽（跟原本程式畫的 FOUP 一樣）：左右內壁各 25 條橫向槽肋，每片晶圓（y 0.145＋i×0.014）剛好架在一條槽肋上，
+  //   槽肋做成跟晶圓同心的弧形（半徑 0.240～0.276，晶圓中心 x=0.02、半徑 0.235），兩端順著晶圓邊緣彎進去，不會凸出槽架；
+  //   外緣離外殼內壁（z +0.282／-0.290）還有幾 mm。兩根直立槽架立在弧的外緣，把 25 條槽肋串起來
+  [1, -1].forEach(k => {
+    const WX = .02, RI = .240, RO = .276, A0 = 62 * Math.PI / 180, A1 = 135 * Math.PI / 180, SEG = 6;
+    const at = (r, a) => [WX + r * Math.cos(a), -k * r * Math.sin(a)];   // 形狀平面 (x, -z)：rotateX(-90°) 後 y 軸變成 -z
+    const s = new THREE.Shape(); s.moveTo(...at(RO, A0));
+    for (let j = 1; j <= SEG; j++) s.lineTo(...at(RO, A0 + (A1 - A0) * j / SEG));
+    for (let j = SEG; j >= 0; j--) s.lineTo(...at(RI, A0 + (A1 - A0) * j / SEG));
+    const rib = new THREE.ExtrudeGeometry(s, { depth: .004, bevelEnabled: false });
+    rib.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 25; i++) solid.add(rib.clone(), 0x783916, null, 0, .145 + i * .014 - .0075, 0);
+    [A0 + .12, A1 - .12].forEach(a => solid.add(new THREE.BoxGeometry(.014, .37, .014), 0x683416, null, WX + (RO - .004) * Math.cos(a), .31, k * (RO - .004) * Math.sin(a)));
+  });
   body.traverse(o => {                                                   // 側邊握把與上面的小螺絲
     if (o === body || !o.isMesh) return;
     const g = o.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(fit, local(o)));
@@ -358,7 +372,9 @@ function useModelFoup(gltf) {
   //   只拿 x 0.315～0.326 的三角形（門板在 0.323、門鎖凸點 0.318）；前框正面在 x=0.330，轉角的三角形重心可能落在開口範圍內，不能一起拿掉
   const keepTri = (a, t) => { let cx = 0, cy = 0, cz = 0, xmin = 1, xmax = 0;
     for (let j = 0; j < 3; j++) { const x = a.getX(t + j); cx += x / 3; cy += a.getY(t + j) / 3; cz += a.getZ(t + j) / 3; xmin = Math.min(xmin, x); xmax = Math.max(xmax, x); }
-    return !(xmin > .315 && xmax < .326 && Math.abs(cz - DZ) < .325 && cy > .045 && cy < .655); };
+    if (xmin > .315 && xmax < .326 && Math.abs(cz - DZ) < .325 && cy > .045 && cy < .655) return false;
+    // 模型門板上方兩個小箭頭（x 0.32～0.33、y 0.53～0.60、z ±0.13，會穿出模擬的門板）也拿掉
+    return !(xmin > .315 && xmax < .34 && Math.abs(cz) < .2 && cy > .5 && cy < .62); };
   const pick = (test, geo = shellGeo) => { const src = geo.attributes, keep = [];
     for (let t = 0; t < src.position.count; t += 3) if (test(src.position, t)) keep.push(t);
     const g = new THREE.BufferGeometry();
@@ -424,10 +440,12 @@ function useModelFoup(gltf) {
   const swap = (im, g) => { im.geometry.dispose(); im.geometry = g; };
   swap(FB.parts[0].im, solidMain); swap(FB.parts[4].im, shellCut);
   swap(FB.parts[5].im, doorGeo); swap(FB.parts[6].im, trimB.geometry());
-  { const im = new THREE.InstancedMesh(rimAll, Object.assign(FG.shellMat.clone(), { opacity: .78, side: THREE.FrontSide, depthWrite: true }), FOUP_MAX);
+  // 模型外殼比較不透明（0.55 → 0.74）、自發光調低，外殼的弧面和稜線才看得出來（只改模型版，程式畫的 FOUP 不動）
+  FB.parts[4].im.material = Object.assign(FG.shellMat.clone(), { opacity: .74, emissiveIntensity: .04, roughness: .3 });
+  { const im = new THREE.InstancedMesh(rimAll, Object.assign(FG.shellMat.clone(), { opacity: .9, emissiveIntensity: .04, side: THREE.FrontSide, depthWrite: true }), FOUP_MAX);
     im.frustumCulled = false; im.count = 0; im.renderOrder = 3; scene.add(im);   // 只畫正面、寫深度：框的內外兩層不會互相疊來疊去造成一塊深一塊淺
     FB.parts.push({ im, local: new THREE.Matrix4() }); }
-  swap(waferDetail.solidHi, solidMain); swap(waferDetail.details, new THREE.BufferGeometry());   // 原本握把上的防滑凸點、內部晶圓槽是照舊外形擺的，不用
+  swap(waferDetail.solidHi, solidMain); swap(waferDetail.details, new THREE.BufferGeometry());   // 原本握把上的防滑凸點、內部晶圓槽是照舊外形擺的，不用（晶圓槽改照模型內壁重做，在 solid 裡）
   FB.parts[3].local.setPosition(-.20, .662, 0);                          // 批號色標貼在模型外殼頂面
   FB.parts[5].local.setPosition(.316, DY, DZ);
   FB.parts[6].local.identity();

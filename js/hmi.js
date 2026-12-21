@@ -218,6 +218,7 @@ function finishPortDrop(v, a) {
   if (v.op === 'pick') f.state = 'ready';                                  // 放回原本要取貨的 Port：等重新派車
   else if (port.owner.type === 'stb') { f.state = 'buffered'; f.timer = STB_DWELL * (0.3 + rndD() * 0.7); }
   else if (port.owner.type === 'ntb') f.state = 'ntbOut';
+  else if (port.owner.type === 'lifter') { if (port.lifterDir === 'out') lifterReceived(port, f); else f.state = 'ready'; }
   else {
     machineCycleStart(port, f, procTime * (0.7 + rndD() * 0.6)); completed++;
     // 手動放貨會清掉任務與 E84；另保留放貨車，直到夾爪收回才允許台面前移。
@@ -641,7 +642,7 @@ function hmiAuto(v, a) {
     if (v.carry && v.op === 'pick') v.state = 'guardClose';            // 已經夾到貨：直接收尾、去放貨
     else {
       v.claw = v.carry ? 1 : 0;
-      if (tp && (tp.owner.type === 'machine' || tp.owner.type === 'ntb')) { v.state = 'e84'; v.timer = 0; v.e84Wait = 0; tp.e84 = v; }   // 機台 Load Port：重新做一次 E84 交握
+      if (e84Port(tp)) { v.state = 'e84'; v.timer = 0; v.e84Wait = 0; tp.e84 = v; }   // 機台 Load Port：重新做一次 E84 交握
       else v.state = 'guardOpen';
     }
   }
@@ -822,15 +823,15 @@ let hmiHold = false, hmiPos = null;
 // E84 訊號燈：天車送出的、機台送來的（教學用，照目前的取放步驟推算）
 // Port 現在能不能收貨／出貨（Load Port 在 Auto、HO_AVBL ON，而且 Port 空的或貨做完了）；READY 燈本身只在交握時亮
 function portReadyLamp(p, op) {
-  if (!p || !(p.owner.type === 'machine' || p.owner.type === 'ntb') || !hoAvbl(p)) return 0;
+  if (!e84Port(p) || !hoAvbl(p)) return 0;
   const busy = f => ['docking', 'processing', 'undocking'].includes(f.state);   // 對接、加工、退出中都不能取
   if (op === 'pick') return p.foup && !busy(p.foup) ? 1 : 0;
   if (op === 'drop') return p.foup ? 0 : 1;
   return !p.foup || !busy(p.foup) ? 1 : 0;
 }
 function e84Signals(v) {
-  const p = transferPort(v), atMachine = p && (p.owner.type === 'machine' || p.owner.type === 'ntb') && (v.state === 'e84' || TRANSFERRING.includes(v.state));
-  const S = { VALID: 0, CS_0: 0, TR_REQ: 0, BUSY: 0, COMPT: 0, L_REQ: 0, U_REQ: 0, READY: 0, HO_AVBL: p && (p.owner.type === 'machine' || p.owner.type === 'ntb') ? +hoAvbl(p) : 0, ES: 1 };
+  const p = transferPort(v), atMachine = e84Port(p) && (v.state === 'e84' || TRANSFERRING.includes(v.state));
+  const S = { VALID: 0, CS_0: 0, TR_REQ: 0, BUSY: 0, COMPT: 0, L_REQ: 0, U_REQ: 0, READY: 0, HO_AVBL: e84Port(p) ? +hoAvbl(p) : 0, ES: 1 };
   // READY 照 SEMI E84：交握時收到天車的 TR_REQ 才打開（待命時機台端只亮 HO_AVBL、ES、PWR）
   if (!atMachine) return { S, p: atMachine ? p : null };
   const st = v.state, req = v.op === 'pick' ? 'U_REQ' : 'L_REQ', k = v.state === 'e84' ? Math.floor(v.timer / E84_TIME * 4) : 9;

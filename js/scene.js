@@ -48,7 +48,8 @@ resetView(true);
 function resize() { const w = app.clientWidth, h = app.clientHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); }
 window.addEventListener('resize', resize); resize();
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0x2a3440, 0.75));
+const hemi = new THREE.HemisphereLight(0xffffff, 0x2a3440, 0.75);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 0.85);
 sun.position.set(25, 60, 20); sun.castShadow = true;
 sun.shadow.mapSize.set(4096, 4096);
@@ -106,6 +107,32 @@ function applyGfx(level, why) {
   if (why && typeof log === 'function') log(why);
   const sel = document.getElementById('gfxLevel'); if (sel) sel.value = GFX.pref;
 }
+
+// ================== 寫實光影 ==================
+// 瀏覽器裡沒辦法對整座廠做即時光線追蹤；這裡用「環境反射＋電影色調」接近那個效果：
+//   ・環境光貼圖（RoomEnvironment：一間有燈的白色房間，先算好模糊程度）→ 金屬、玻璃、烤漆面有柔和的反射和環境光，暗面不會死黑
+//   ・ACES 電影色調：亮的地方不會一片死白、顏色層次比較自然
+//   ・環境反射強度壓在 0.25（不然整廠白得像過曝），半球光、太陽光跟著調；指示燈、標籤（MeshBasic）不套色調，顏色維持鮮豔
+const REAL = { on: true, env: null, seen: new WeakSet() };
+try { REAL.on = localStorage.getItem('ohtRealLight') !== '0'; } catch (e) {}
+function realLightSweep(force) {                                    // 新建的材質（模型載入、FOUP 換外形…）也要套到
+  if (BENCH) return;
+  scene.traverse(o => { const ms = o.material; if (!ms) return; (Array.isArray(ms) ? ms : [ms]).forEach(m => {
+    if (REAL.seen.has(m) && !force) return; REAL.seen.add(m);
+    if (m.isMeshStandardMaterial) m.envMapIntensity = 0.25;
+    else if ((m.isMeshBasicMaterial || m.isSpriteMaterial) && m.toneMapped) { m.toneMapped = false; m.needsUpdate = true; }
+    if (force) m.needsUpdate = true; }); });
+}
+function applyRealLight(on) {
+  REAL.on = on; if (BENCH) return;
+  if (on && !REAL.env && THREE.RoomEnvironment) { const pm = new THREE.PMREMGenerator(renderer); REAL.env = pm.fromScene(new THREE.RoomEnvironment(), 0.04).texture; pm.dispose(); }
+  const real = on && !!REAL.env;
+  scene.environment = real ? REAL.env : null;
+  renderer.toneMapping = real ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping; renderer.toneMappingExposure = 0.9;
+  hemi.intensity = real ? 0.55 : 0.75; sun.intensity = real ? 1.0 : 0.85;
+  realLightSweep(true); renderer.shadowMap.needsUpdate = true;       // 色調改了：材質要重新編譯
+}
+if (!BENCH) setInterval(() => { if (REAL.on) realLightSweep(false); }, 2000);
 
 const mat = (color, o = {}) => new THREE.MeshStandardMaterial(Object.assign({ color, roughness: 0.55, metalness: 0.15 }, o));
 function box(w, h, d, color, o) {

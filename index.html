@@ -52,6 +52,7 @@
       <label style="flex:none;display:flex;align-items:center;gap:5px"><input type="checkbox" id="xray">透視（看車殼裡面）</label></div>
     <div class="row"><label for="gfxLevel">畫質</label><select id="gfxLevel"><option value="auto">自動</option><option value="high">高</option><option value="mid">標準</option><option value="low">省電</option></select><span class="val" id="gfxFps" style="min-width:110px">–</span></div>
     <div class="mut">沒有獨立顯卡的電腦選「標準」或「省電」會比較順；「自動」會依顯示卡和實際順暢度自己調整。</div>
+    <div class="row"><label style="flex:none;display:flex;align-items:center;gap:5px"><input type="checkbox" id="realLight" checked>寫實光影（環境反射、電影色調）</label></div>
     <div class="row"><label style="flex:none;display:flex;align-items:center;gap:5px"><input type="checkbox" id="idleSlow" checked>閒置時降速（省 GPU）</label></div>
     <div class="mut">15 秒沒動滑鼠／鍵盤：模擬執行中降到每秒 20 張畫面，暫停中降到每秒 5 張；一動滑鼠馬上恢復。</div>
     <div class="sec">模擬參數</div>
@@ -82,6 +83,17 @@
       <div class="mut">每區一站，每站固定一座投貨、一座取貨；台面壓克力罩＋車窗式氣動門。平時升起封閉，允許投取貨時降入台體。取貨放到旁邊鐵架；投貨優先使用架上同類 FOUP。青色色標＝空盒。</div>
       <div class="row"><label for="ntbSelect">選擇站點</label><select id="ntbSelect"></select><button id="ntbView">查看站點</button></div>
       <div id="ntbInfo"></div><div class="mut">投貨座（放貨進天車系統）</div><div class="alarmBtns"><button id="ntbOpen">開門允許投貨</button><button id="ntbClose">結束投貨／升門</button><button id="ntbEmpty">投入空 FOUP</button><button id="ntbLoaded">投入有貨 FOUP</button></div><div class="mut">取貨座（從天車系統取貨）</div><div class="alarmBtns"><button id="ntbExport">叫空 FOUP 出庫</button><button id="ntbTake">人員取走</button></div><div id="ntbMessage" role="status"></div>
+    </div>
+    <div class="card"><div class="ch">🛗 跨樓層 Lifter（LFT01）</div>
+      <div class="mut">A→C 連接線西側。6F 的 C1：天車放貨 → 送上 8F；8F 送下來的貨到 6F 的 B1 → 派天車取走（取放都做 E84 交握）。</div>
+      <div class="row"><button id="lftView">查看 Lifter</button><button id="lftDetail" title="在新分頁開 lifter.html：完整 5 層樓、操作箱觸控面板、逐步說明">詳細示意／操作箱</button></div>
+      <div id="lftInfo"></div>
+      <div class="alarmBtns"><button id="lftOut">叫一個 FOUP 送上 8F</button><button id="lftIn">從 8F 送一個下來</button></div>
+      <div class="row"><label style="flex:auto;display:flex;align-items:center;gap:6px"><input type="checkbox" id="lftAuto" checked>自動叫貨（隨機間隔）</label></div>
+      <div class="row"><label>送上 8F 平均</label><input type="range" id="lftOutEvery" min="20" max="300" step="10" value="80"><span class="val" id="lftOutEveryVal">80 秒</span></div>
+      <div class="row"><label>從 8F 下來平均</label><input type="range" id="lftInEvery" min="20" max="300" step="10" value="95"><span class="val" id="lftInEveryVal">95 秒</span></div>
+      <div class="row"><label style="flex:auto;display:flex;align-items:center;gap:6px"><input type="checkbox" id="lifterSee">井道透明（看得到裡面的車廂；實際設備是實心外板）</label></div>
+      <div id="lftMessage" role="status"></div>
     </div>
     <div class="card priBox"><div class="ch">🔥 優先級與路權</div><div id="priInfo" class="mut"></div>
       <div class="alarmBtns one"><button id="btnHot">插一筆特急</button></div></div>
@@ -160,6 +172,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/environments/RoomEnvironment.js"></script>
 <script src="js/vehicle_model.js?v=8f101f963604"></script>
 <script>
 // 載入程式：
@@ -176,6 +189,8 @@
   'travel_mechanism.js',
   'travel_detail.js',
   'track.js',
+  'lifter_station.js',
+  'lifter3d.js',
   'factory.js',
   'detail.js',
   'foup.js',
@@ -204,7 +219,7 @@
   ];
   var dev = location.protocol === 'file:' || /[?&]dev\b/.test(location.search), t = Date.now();
   if (dev) files.forEach(function (f) { document.write('<script src="js/' + f + '?t=' + t + '"><\/script>'); });
-  else document.write('<script src="js/app.bundle.js?v=5e1fce569151"><\/script>');
+  else document.write('<script src="js/app.bundle.js?v=62d964af32d6"><\/script>');
 })();
 </script>
 </body>

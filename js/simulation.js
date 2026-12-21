@@ -241,7 +241,7 @@ function updateVehicle(v, dt) {
         waitByPri[v.job.pri][0] += simTime - v.job.created; waitByPri[v.job.pri][1]++; if (benchWaits) benchWaits.push(simTime - v.job.created); }
       else v.op = 'drop';
       const port = v.op === 'pick' ? v.job.from : v.job.to;
-      if ((port.owner.type === 'machine' || port.owner.type === 'ntb')) { v.state = 'e84'; v.timer = 0; v.e84Wait = 0; port.e84 = v; }   // 機台 Load Port：先做 E84 交握
+      if (e84Port(port)) { v.state = 'e84'; v.timer = 0; v.e84Wait = 0; port.e84 = v; }   // 機台 Load Port：先做 E84 交握
       else v.state = 'guardOpen';                                       // STB 是被動的儲格，不用交握
     }
   } else {
@@ -300,7 +300,7 @@ function stepTransfer(v, dt) {
   if (MAINT_STATES.includes(v.state)) return stepMaintVehicle(v, dt);   // 維修區（maintenance.js）
   const port = v.op === 'pick' ? v.job.from : v.job.to;
   // 取放到一半（BUSY 中）HO_AVBL 中斷：天車立刻停住、卡在 Port 上方（E-204）
-  if (['guardOpen', 'shiftOut', 'lower', 'grip', 'release', 'raise', 'shiftIn'].includes(v.state) && (port.owner.type === 'machine' || port.owner.type === 'ntb') && !hoAvbl(port) && !v.fault) {
+  if (['guardOpen', 'shiftOut', 'lower', 'grip', 'release', 'raise', 'shiftIn'].includes(v.state) && e84Port(port) && !hoAvbl(port) && !v.fault) {
     e204(v, port, port.owner.down ? '機台異常' : port.curtain > simTime ? '光閘遮斷' : 'HO 訊號中斷'); return;
   }
   switch (v.state) {
@@ -350,6 +350,7 @@ function stepTransfer(v, dt) {
         f.carrier = null; placeFoupAt(f, port);
         port.foup = f; port.reserved = false; f.port = port; f.job = null; v.carry = null; v.claw = 0;
         if (port.owner.type === 'ntb') { f.state = 'ntbOut'; delete f.outputKind; f.storageWaitingSince = null; }
+        else if (port.owner.type === 'lifter') lifterReceived(port, f);       // 放到 Lifter 的 LD：等輸送段把它送進車廂（lifter_station.js）
         else if (port.owner.type === 'stb') { f.state = 'buffered'; f.timer = STB_DWELL * (0.3 + rndD() * 0.7); }
         else machineCycleStart(port, f, procTime * (0.7 + rndD() * 0.6));
         log(`${v.id} 放貨 ${f.id} → ${port.name}`);
@@ -357,7 +358,7 @@ function stepTransfer(v, dt) {
       }
       break;
     case 'raise':
-      if (hoistMove(v, 0, dt)) v.state = Math.abs(v.shift) > 1e-4 ? 'shiftIn' : (port.owner.type === 'machine' || port.owner.type === 'ntb') ? 'e84end' : 'guardClose';
+      if (hoistMove(v, 0, dt)) v.state = Math.abs(v.shift) > 1e-4 ? 'shiftIn' : e84Port(port) ? 'e84end' : 'guardClose';
       break;
     case 'shiftIn':
       if (shiftMove(v, 0, dt)) v.state = 'guardClose';
@@ -471,7 +472,7 @@ function dispatch() {
   stepMaintQueue();                                          // 維修區空出來就叫下一台排隊的車過去
   // 這一輪的空位清單只算一次；被選走的就從清單拿掉
   const freeMachines = [], freeStbs = [];
-  for (const q of ports) if (q.owner.type !== 'ntb' && !q.foup && !q.reserved && usable(q)) (q.owner.type === 'machine' ? freeMachines : freeStbs).push(q);
+  for (const q of ports) if (q.owner.type !== 'ntb' && q.owner.type !== 'lifter' && !q.foup && !q.reserved && usable(q)) (q.owner.type === 'machine' ? freeMachines : freeStbs).push(q);
   const take = (list, q) => { list.splice(list.indexOf(q), 1); return q; };
   // 1. 產生搬運任務
   let created = 0;
@@ -484,7 +485,9 @@ function dispatch() {
     let dest = null;
     if (f.empty && p.owner.type === 'stb') continue; // 空盒留在儲格，等人員下 NTB 出庫指令
     if (p.owner.type === 'ntb' && p.ntbDirection !== 'in') continue;
+    if (p.owner.type === 'lifter' && p.lifterDir !== 'in') continue;   // Lifter 送出口（LD1）的貨由輸送段接走，不派車
     if (p.owner.type === 'ntb') { const q = nearest(p, freeStbs); if (q) dest = q; }
+    else if (p.owner.type === 'lifter') { const q = nearest(p, freeMachines) || nearest(p, freeStbs); if (q) dest = q; }   // 上層送下來的貨：最近的空機台，沒有就先進儲格
     else if (p.owner.type === 'stb') { const q = nearest(p, freeMachines); if (q) dest = q; }  // STB → 最近的空機台
     else {
       // 每次加工結束只決定一次流向；指定回 STB 的貨滿位時不可改送機台。
@@ -578,7 +581,7 @@ function insertHotLot() {
   //   （儲位、機台都很滿時，隨便挑一個可能等很久都沒有目的地）
   const freeM = ports.some(q => q.owner.type === 'machine' && !q.foup && !q.reserved && usable(q));
   const freeS = ports.some(q => q.owner.type === 'stb' && !q.foup && !q.reserved && usable(q));
-  const canGo = p => p.owner.type === 'stb' ? freeM : p.owner.type === 'ntb' ? freeS : (p.foup.outputKind === 'machine' ? freeM : p.foup.outputKind === 'stb' ? freeS : freeM || freeS);
+  const canGo = p => p.owner.type === 'stb' ? freeM : (p.owner.type === 'ntb' || p.owner.type === 'lifter') ? freeS : (p.foup.outputKind === 'machine' ? freeM : p.foup.outputKind === 'stb' ? freeS : freeM || freeS);
   const proc = cand.filter(p => p.owner.type === 'machine' && p.foup.state === 'processing').sort((a, b) => a.foup.timer - b.foup.timer);
   const pickP = cand.find(p => p.foup.job && !p.foup.job.vehicle) || cand.find(p => p.foup.state === 'ready' && canGo(p))
     || proc.find(canGo) || cand.find(p => p.foup.state === 'ready') || proc[0] || cand[0];

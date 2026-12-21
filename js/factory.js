@@ -13,6 +13,18 @@ const screenBatch = makeBatch();                  // 機台螢幕（會發光）
 const portLeds = makeLedBank(new THREE.BoxGeometry(0.6, 0.08, 0.05));
 const stbLeds = makeLedBank(new THREE.BoxGeometry(0.5, 0.05, 0.03));
 const lcLeds = makeLedBank(new THREE.BoxGeometry(0.014, 0.66, 0.022));   // 光閘柱上的指示燈條：綠＝正常、紅＝被遮斷
+// 有使用者的 NTB 模型時，機台和 NTB 的光閘柱都改用模型裡的光閘（細黑柱、正面灰色飾板、朝對面那根柱子的 6 顆指示燈）：
+//   柱子在 ntb.js 載入模型後一次畫出來（lcPostSpots 記每根柱子的位置）；指示燈用 lcDotL／lcDotR 兩組（左柱燈在 +x 面、右柱燈在 -x 面），
+//   模型載入前先用原本的燈條外形頂著。lcPostSpots：{ k: -1 左柱／+1 右柱, m: 柱子底部中心的世界矩陣 }
+const lcBarGeo = () => new THREE.BoxGeometry(0.014, 0.66, 0.022).translate(0, 1.45, 0.022);
+const lcDotL = makeLedBank(lcBarGeo()), lcDotR = makeLedBank(lcBarGeo()), lcPostSpots = [];
+// 柱子正面那條飾板也當燈條：跟原本的光閘燈條一樣平常亮綠、被擋到變紅（模型載入後才換上飾板外形，之前是空的）
+const lcFaceL = makeLedBank(new THREE.BufferGeometry()), lcFaceR = makeLedBank(new THREE.BufferGeometry());
+function buildLcPosts(sides) {                     // sides[0]＝左柱、sides[1]＝右柱，各是 [{ geo, material }]
+  [-1, 1].forEach((k, si) => { const spots = lcPostSpots.filter(s => s.k === k); if (!spots.length) return;
+    sides[si].forEach(({ geo, material }) => { const im = new THREE.InstancedMesh(geo, material, spots.length);
+      spots.forEach((s, i) => im.setMatrixAt(i, s.m)); im.frustumCulled = false; im.receiveShadow = true; scene.add(im); }); });
+}
 let pendingLc = null, pendingPio = null, pendingDeck = null;
 // E84 光通訊器（PIO）：機台端那一顆裝在機台頂部（靠軌道那一側的邊緣）、朝上，對著天車車頂側邊那一顆；NTB 裝在台體頂框上
 //   PIO_X＝沿軌道方向離 Port 中心的距離（天車那顆裝在同樣的位置，停在 Port 上方時兩顆對準）
@@ -80,9 +92,15 @@ function portMesh(g, lx, ledSide, pio, moving = false, noBody = false) {   // no
   }
   // 光閘：Load Port 靠走道那一側的兩根柱子（發射器／接收器），中間有看不見的光束；有東西擋到就會讓 E84 的 HO_AVBL 掉下來
   pendingLc = [-1, 1].map(k => {
+    if (NTB_GLB) {                                  // 模型版光閘：機台柱子在 ±0.42；NTB 照模型裡四根柱子的位置（NTB 外觀已由模型提供，只放指示燈）
+      const ax = noBody ? NTB_LC_AX[lx < 0 ? 0 : 1][k < 0 ? 0 : 1] : lx + k * 0.42;
+      const ay = noBody ? 0 : -0.061;               // 模型柱底在 1.061 m（NTB 台體上）；機台 Load Port 底座頂面是 1.0 m，往下移讓柱子立在底座上
+      if (!noBody) { g.updateMatrixWorld(true); lcPostSpots.push({ k, m: new THREE.Matrix4().makeTranslation(ax, ay, LC_Z).premultiply(g.matrixWorld) }); }
+      return [(k < 0 ? lcDotL : lcDotR).add(g, ax, ay, LC_Z), (k < 0 ? lcFaceL : lcFaceR).add(g, ax, ay, LC_Z)];
+    }
     if (!noBody) staticBatch.add(G.lcPost, 0x2b3036, g, lx + k * 0.42, 1.4225, LC_Z);   // 柱子從 Load Port 台面（1.0 m）一路到頂蓋，不能浮在空中 staticBatch.add(G.lcCap, 0xf59e0b, g, lx + k * 0.42, 1.87, LC_Z);
     return lcLeds.add(g, lx + k * 0.42, 1.45, LC_Z + 0.022);                  // 燈條貼在柱子朝走道那一面
-  });
+  }).flat();
   // E84 PIO（機台端）：通訊器盒放在機台頂部／NTB 頂框上，頂面是收發窗（燈：綠＝HO_AVBL ON 待命、紅＝OFF、青色閃＝交握中）
   if (pio) {
     staticBatch.add(G.pioBox, 0x1f2937, g, lx + PIO_X, pio.y + 0.06, pio.z);
@@ -130,6 +148,9 @@ function makeMachine(seg, dc, name) {
 const NTB_GLB_URL = 'models/ntb_station.glb';
 const NTB_GLB = (() => { if (location.protocol === 'file:') return false; try { const x = new XMLHttpRequest(); x.open('HEAD', NTB_GLB_URL, false); x.send(); return x.status === 200; } catch (e) { return false; } })();
 const NTB_LX = NTB_GLB ? .42 : .95;
+// 模型裡四根光閘柱的中心 x（左格的左右柱、右格的左右柱），換成 NTB 區域座標（未乘 NTB_SCALE，跟 portMesh 用的 lx 一樣）
+const NTB_LC_MX = [[-0.084115, -0.014735], [-0.011345, 0.057225]];
+const NTB_LC_AX = NTB_LC_MX.map(r => r.map(mx => (mx + 0.0125) * PORT_TOP / (0.113 - 0.024)));
 // 整座 NTB（台體、玻璃、窗門、燈塔、操作面板）等比例放大；Port 位置、台面高度跟著乘上去，天車才會放在放大後的台面上
 const NTB_SCALE = 1.3, NTB_SCALE_Y = 1.1;   // 寬、深放大 1.3 倍；高度只放大 1.1 倍（台面 1.12 m），不要太高
 // ---------- NTB：地面人員投取貨站，一區一站、每站兩個 Port ----------
@@ -303,7 +324,8 @@ mainSegs.forEach((sg, i) => {
   flush();
 });
 
+makeLifterStation();                                                      // 跨樓層 Lifter 工站（lifter_station.js），要在合併靜態物件之前建
 // ---------- 把合併好的靜態物件放進場景 ----------
 staticBatch.build(vcMat({ metalness: 0.3, roughness: 0.55 }));
 screenBatch.build(vcMat({ color: 0x0b1a26, emissive: 0x1d6fa5, emissiveIntensity: 0.6 }), false);
-portLeds.build(); stbLeds.build(); lampBank.build(); lcLeds.build(); pioLeds.build(); pio3Leds.build();
+portLeds.build(); stbLeds.build(); lampBank.build(); lcLeds.build(); lcDotL.build(); lcDotR.build(); lcFaceL.build(); lcFaceR.build(); pioLeds.build(); pio3Leds.build();
