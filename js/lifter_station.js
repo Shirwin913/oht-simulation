@@ -8,7 +8,7 @@
 const LIFTER_K = 0.56;                                   // 跟 js/lifter_models.js 的 K 一樣（lifter.html 的天車、FOUP 縮小倍數）
 // 只畫 6F（主模擬這一層）；8F 是送去／送來的樓層（不畫）。井道畫到主場景天花板（STB 吊桿頂 10.5 m），上面切掉：車廂看起來是穿過天花板到上層
 const LIFTER_CEIL = 10.5;
-window.LIFTER_EMBED = { root: new THREE.Group(), floor: 6, upper: 8, K: LIFTER_K, railY: H, ceilY: LIFTER_CEIL };
+window.LIFTER_EMBED = { root: new THREE.Group(), floor: 6, upper: 8, K: LIFTER_K, railY: H, ceilY: LIFTER_CEIL, canvas: renderer.domElement, camera };
 const lifters = [];
 const LFT = { z0: 2, outEvery: 80, inEvery: 95, auto: true };   // z0：井道中心的世界 z；平均每隔幾秒叫貨上樓／送貨下來；auto：自動叫貨（「系統功能」可關）
 const lftHide = new THREE.Matrix4(); lftHide.elements.fill(0);   // elements[15]=0：FOUP 不畫（foup.js 當成隱藏）
@@ -49,6 +49,8 @@ function makeLifterStation() {
   };
   const out = mk(G.TC_X, 'C1', 'out'), inn = mk(G.TA_X, 'B1', 'in');
   const lb = makeLabel(`${owner.name} 跨樓層 Lifter（6F ⇄ 8F）`, { scale: 1.2 }); lb.position.set(X0 - S * G.PZ, LIFTER_CEIL + 1.0, LFT.z0); scene.add(lb); labels.push(lb);
+  Object.assign(window.LIFTER, { approach: lifterApproach, active: () => walkOn,                // 操作箱面板（lifter_hmi.js）：怎麼走到操作箱前、什麼時候要收起來
+    note: () => paused ? '模擬暫停中：機構不會動，按上方「暫停」鈕繼續' : '' });
   lifters.push({ owner, api, root, out, in: inn, f: null, mode: null, outT: 25, inT: 45, sent: 0, recv: 0 });
 }
 
@@ -122,21 +124,23 @@ function lifterTick(dt) {
       if (LFT.auto) { L.outT -= dt; L.inT -= dt; }
       if (LFT.auto && L.outT <= 0) { L.outT = LFT.outEvery * (0.6 + 0.8 * rndD()); lifterRequestOut(L); }
       if (L.forceIn) { L.inT = 0; }
-      if (!L.mode && P1.foup && P1.foup.state === 'lifterOut' && !P1.e84) {           // C1 上有貨、天車已離開：送上 8F
+      const rdy = L.api.ready();                                                      // 操作箱按了 STOP、切手動或異常中：不開始新的一趟
+      if (rdy && !L.mode && P1.foup && P1.foup.state === 'lifterOut' && !P1.e84) {           // C1 上有貨、天車已離開：送上 8F
         const f = P1.foup; P1.foup = null; f.port = null; f.state = 'lifterCv';
         L.f = f; L.mode = 'out';
-        L.api.start('out', () => {                                                    // 車廂升進天花板：送上 8F 了
-          log(`🛗 ${L.f.id} 已送上 8F，離開本層`);
+        L.api.start('out', fl => {                                                    // 車廂升進天花板：送上 8F 了（操作箱手動操作可能送到別的樓層）
+          log(`🛗 ${L.f.id} 已送到 ${fl}F，離開本層`);
           lifterRemoveFoup(L.f); L.f = null; L.mode = null; L.api.clear(); L.sent++;
         });
-      } else if (!L.mode && L.inT <= 0 && !P2.foup && !P2.reserved && !P2.e84 && !(P1.foup && P1.foup.state === 'lifterOut')) {   // 從 8F 送一個下來
+      } else if (rdy && !L.mode && L.inT <= 0 && !P2.foup && !P2.reserved && !P2.e84 && !(P1.foup && P1.foup.state === 'lifterOut')) {   // 從 8F 送一個下來
         const f = lifterNewFoup();
         L.inT = LFT.inEvery * (0.6 + 0.8 * rndD()); L.forceIn = false;
         if (f) {
           L.f = f; L.mode = 'in'; P2.reserved = true;
           log(`🛗 8F 的 ${f.id} 要送下來到 ${P2.name}`);
-          L.api.start('in', () => {
+          L.api.start('in', fl => {
             const g = L.f; L.f = null; L.mode = null; L.api.clear();
+            if (fl !== L.api.geo.F0) { P2.reserved = false; log(`🛗 ${g.id} 改送到 ${fl}F，沒有下來`); lifterRemoveFoup(g); return; }   // 操作箱手動操作把它放到別的樓層
             placeFoupAt(g, P2); P2.foup = g; g.port = P2; g.state = 'ready'; g.job = null; P2.reserved = false; L.recv++;
             log(`🛗 ${g.id} 到 ${P2.name}，等派車`);
           });
@@ -148,6 +152,20 @@ function lifterTick(dt) {
     L.api.pio(P1.e84 ? 'C' : P2.e84 ? 'B' : '');
     lifterSyncFoup(L);
   }
+}
+
+// ================== 操作箱（人員視角操作，面板在 js/lifter_hmi.js） ==================
+// 每張畫面一次：面板的按鈕、手動操作；dt＝模擬走了幾秒、rt＝實際過了幾秒
+function lifterFrame(dt, rt) { for (const L of lifters) { L.api.frame(dt, rt); lifterSyncFoup(L); } }
+// 用人員視角站到操作箱正前方（跟維修區 MTL 螢幕的 mtlApproach 一樣，從目前的鏡頭慢慢移過去）
+const LFT_STAND = 0.75;                                          // 站的位置離操作箱螢幕幾公尺
+function lifterApproach() {
+  const L = lifters[0], o = window.LIFTER.opScreen(L.api.geo.F0);
+  const c = new THREE.Vector3(o.x, o.y, o.z).applyMatrix4(L.root.matrixWorld), n = new THREE.Vector3(1, 0, 0).transformDirection(L.root.matrixWorld);   // 螢幕中心、朝向（世界座標）
+  const dir = camera.getWorldDirection(new THREE.Vector3()), p0 = camera.position.clone();
+  const yaw0 = Math.atan2(-dir.x, -dir.z), pitch0 = Math.asin(Math.max(-1, Math.min(1, dir.y)));
+  if (!walkOn) enterWalk();
+  walkFly(p0, yaw0, pitch0, new THREE.Vector3(c.x + n.x * LFT_STAND, WALK.eye, c.z + n.z * LFT_STAND), Math.atan2(n.x, n.z), Math.atan2(c.y - WALK.eye, LFT_STAND));
 }
 
 // ================== 「系統功能」的 Lifter 卡片 ==================
@@ -164,7 +182,9 @@ function updateLifterUI() {
   const st = L.api.state(), F0 = L.api.geo.F0, up = st.cage > F0 + 0.98;
   const cage = Math.abs(st.cage - F0) < 0.02 ? `停在 ${F0}F${st.door > 0.98 ? '（樓層門開）' : st.door > 0.02 ? '（樓層門開關中）' : ''}`
     : up ? `在 ${Math.round(st.cage)}F（上層）` : `移動中（約 ${st.cage.toFixed(1)}F）`;
-  const act = L.owner.down ? '停機中' : L.mode === 'out' ? `把 ${L.f ? L.f.id : 'FOUP'} 送上 8F` : L.mode === 'in' ? `把 ${L.f ? L.f.id : 'FOUP'} 從 8F 送下來` : '待命';
+  const P = window.LIFTER, pi = P && P.info ? P.info() : null, md = L.api.mode();
+  const held = pi && pi.err ? `<b style="color:#f87171">異常 ${pi.err}</b>` : md === 'manual' || pi && pi.mode === 'manual' ? '<b style="color:#fbbf24">操作箱手動操作中（自動搬送暫停）</b>' : md === 'stop' ? '<b style="color:#fbbf24">操作箱已按 STOP（自動搬送暫停）</b>' : '';
+  const act = held ? held + (L.f ? `，${L.f.id} 還在 Lifter 裡` : '') : L.owner.down ? '停機中' : L.mode === 'out' ? `把 ${L.f ? L.f.id : 'FOUP'} 送上 8F` : L.mode === 'in' ? `把 ${L.f ? L.f.id : 'FOUP'} 從 8F 送下來` : '待命';
   el.innerHTML = `<div><b>狀態</b>：${act} · 車廂${cage}</div>`
     + `<div><b>${L.out.name}（送上樓）</b>：${lifterPortText(L.out)}</div>`
     + `<div><b>${L.in.name}（從樓上下來）</b>：${lifterPortText(L.in)}</div>`
@@ -173,11 +193,13 @@ function updateLifterUI() {
 {
   const $l = id => document.getElementById(id);
   $l('lftView').onclick = () => { const L = lifters[0]; if (!L) return; setFollow(null); if (walkOn) exitWalk(); orbitFly(new THREE.Vector3(L.owner.x + 16, 13, L.owner.z - 18), new THREE.Vector3(L.owner.x - 2, 5, L.owner.z - 4)); };
+  $l('lftBox').onclick = () => { const P = window.LIFTER; if (P && P.openBox && lifters.length) P.openBox(6); else lifterMsg('操作箱面板沒有載入（需要網路載入 CSS3DRenderer）'); };
   $l('lftDetail').onclick = () => window.open('lifter.html', '_blank');
   $l('lftOut').onclick = () => { const L = lifters[0]; if (L) lifterMsg(lifterRequestOut(L)); };
   $l('lftIn').onclick = () => {
     const L = lifters[0]; if (!L) return;
     if (L.owner.down) return lifterMsg('Lifter 停機中');
+    if (!L.api.ready()) { L.forceIn = true; return lifterMsg('Lifter 不在自動運轉中：到操作箱切回 AUTO MODE 按 START 後就會送下來'); }
     if (L.in.foup || L.in.reserved) return lifterMsg(`${L.in.name} 上還有貨，等天車取走再送下來`);
     L.forceIn = true; lifterMsg(L.mode ? '排隊中：目前這一趟做完就從 8F 送一個下來' : '8F 送一個 FOUP 下來中');
   };

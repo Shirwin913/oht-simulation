@@ -86,7 +86,7 @@
     </div>
     <div class="card"><div class="ch">🛗 跨樓層 Lifter（LFT01）</div>
       <div class="mut">A→C 連接線西側的橢圓形迴轉支線上（從南端迴轉進來、北端迴轉接回連接線，取放貨不擋主線）。6F 的 C1：天車放貨 → 送上 8F；8F 送下來的貨到 6F 的 B1 → 派天車取走（取放都做 E84 交握）。</div>
-      <div class="row"><button id="lftView">查看 Lifter</button><button id="lftDetail" title="在新分頁開 lifter.html：完整 5 層樓、操作箱觸控面板、逐步說明">詳細示意／操作箱</button></div>
+      <div class="row"><button id="lftView">查看 Lifter</button><button id="lftBox" title="用人員視角站到 6F 操作箱前，直接點觸控螢幕操作這座 Lifter">🚶 操作箱</button><button id="lftDetail" title="在新分頁開 lifter.html：完整 5 層樓、逐步說明">詳細示意</button></div>
       <div id="lftInfo"></div>
       <div class="alarmBtns"><button id="lftOut">叫一個 FOUP 送上 8F</button><button id="lftIn">從 8F 送一個下來</button></div>
       <div class="row"><label style="flex:auto;display:flex;align-items:center;gap:6px"><input type="checkbox" id="lftAuto" checked>自動叫貨（隨機間隔）</label></div>
@@ -173,6 +173,7 @@
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/environments/RoomEnvironment.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/renderers/CSS3DRenderer.js"></script>
 <script src="js/vehicle_model.js?v=8f101f963604"></script>
 <script>
 // 載入程式：
@@ -208,6 +209,7 @@
   'walk.js',
   'mtl.js',
   'mtl_admin.js',
+  'lifter_hmi.js',
   'tour.js',
   'bench.js',
   'handdemo.js',
@@ -219,7 +221,7 @@
   ];
   var dev = location.protocol === 'file:' || /[?&]dev\b/.test(location.search), t = Date.now();
   if (dev) files.forEach(function (f) { document.write('<script src="js/' + f + '?t=' + t + '"><\/script>'); });
-  else document.write('<script src="js/app.bundle.js?v=f7ee025cb126"><\/script>');
+  else document.write('<script src="js/app.bundle.js?v=127955eca7cf"><\/script>');
 })();
 </script>
 </body>

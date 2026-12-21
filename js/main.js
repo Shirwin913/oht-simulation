@@ -105,6 +105,7 @@ function loop(now) {
       dispT += h; if (dispT >= 0.5) { dispT = 0; dispatch(); }
     }
   }
+  lifterFrame(paused ? 0 : dt * speed, dt);                        // Lifter 操作箱的按鈕、手動操作（lifter_station.js）
   if (e84Demo) e84DemoTick();
   pioVisuals(clock.elapsedTime);                                   // 機台端 E84 PIO 燈號（要在 updateVisuals 前，燈號一起寫回）
   updateVisuals(clock.elapsedTime);
@@ -123,6 +124,7 @@ function loop(now) {
     controls.update();
   }
   renderer.render(scene, camera);
+  if (window.LIFTER && LIFTER.post) LIFTER.post();                      // Lifter 操作箱的觸控螢幕（CSS3D，疊在 3D 畫面上）
   uiT += dt; if (uiT > 0.25) { uiT = 0; updateUI(); }
 }
 eventTick();

@@ -89,7 +89,7 @@ function enterWalk() {
   walkCeiling().visible = true; WALK.bg = scene.background; scene.background = new THREE.Color(0x3a424c);   // 從地上看：有天花板，不是黑色的天空
   walkFly(p0, yaw0, pitch0, new THREE.Vector3(x, WALK.eye, z), Math.atan2(-dir.x, -dir.z), 0.18);   // 稍微抬頭，一進來就看得到軌道
   document.getElementById('btnWalk').classList.add('on'); document.getElementById('btnWalk').textContent = '🦅 俯瞰視角';
-  document.getElementById('hint').textContent = '人員視角：W/A/S/D 或方向鍵走路 · Shift 快走 · 按住滑鼠拖曳轉頭 · 滾輪往前後 · 點維修區控制箱的螢幕可以操作 MTL · Esc 回到俯瞰';
+  document.getElementById('hint').textContent = '人員視角：W/A/S/D 或方向鍵走路 · Shift 快走 · 按住滑鼠拖曳轉頭 · 滾輪往前後 · 點維修區控制箱、Lifter 操作箱的螢幕可以操作 · Esc 回到俯瞰';
   walkAim();
 }
 function exitWalk(instant) {

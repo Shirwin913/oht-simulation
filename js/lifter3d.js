@@ -328,6 +328,10 @@
   //   底下的電纜垂到牆上的接線盒。面板面朝 +x（車廂門口那側）
   const OPB_X = SH + 0.075, OPB_Y = 1.35, OPB_Z = -0.72, OPB_W = 0.34, OPB_H = 0.27, OPB_D = 0.06;
   const OPS = { w: 0.2, h: 0.2 * 400 / 536, dy: -0.014 };          // 觸控螢幕（跟面板畫面 536×400 同比例）
+  // 嵌進主模擬時整座放大 1/K 倍；操作箱是人在用的，縮回實際大小（寬 34 cm），中心離主場景地板 OPB_WY 公尺（眼睛高度 1.65 m 看得到、按得到）
+  const OPB_K = EMB ? EMB.K : 1, OPB_WY = EMB ? 1.5 : OPB_Y;
+  const OPB_PX = SH + 0.075 * OPB_K, OPB_PY = EMB ? RAIL_Y + (OPB_WY - EMB.railY) * EMB.K : OPB_Y;   // 操作箱中心（區域 x、相對該層樓板的高度）
+  const opKeep = [];                                                // 嵌入模式：合併零件時要留著的（EMO、EN-SW、點擊範圍）
   function textTex(t, w, h, fg, bg) {
     const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d');
     g.fillStyle = bg; g.fillRect(0, 0, w, h); g.fillStyle = fg; g.font = `bold ${Math.round(h * 0.62)}px Consolas, monospace`;
@@ -357,7 +361,7 @@
     geo.setAttribute('normal', new THREE.BufferAttribute(out, 3));
   }
   function buildOpBox(f, b) {
-    const g = put(new THREE.Group(), OPB_X, b + OPB_Y, OPB_Z); g.rotation.y = Math.PI / 2;   // 群組裡：+x＝看的人的右邊，+z＝朝外
+    const g = put(new THREE.Group(), OPB_PX, b + OPB_PY, OPB_Z); g.rotation.y = Math.PI / 2; g.scale.setScalar(OPB_K);   // 群組裡：+x＝看的人的右邊，+z＝朝外
     const W = OPB_W, H = OPB_H, D = OPB_D, r = 0.035;
     // 外殼：圓角矩形擠出＋大圓弧倒角（外形尺寸不變：形狀往內縮 bv，倒角再長回來），再把法線抹平，邊緣才會是圓滑的
     const bv = 0.012, hw = W / 2 + 0.006 - bv, hh = H / 2 + 0.006 - bv, rr = r - 0.006;
@@ -403,9 +407,14 @@
     // 掛架（鎖在井道框上）、電纜往下垂到接線盒
     put(box(0.08, 0.05, 0.07, mFrame), 0, H / 2 - 0.02, -fz - 0.04, g);
     put(box(0.3, 0.02, 0.02, mFrame), 0, H / 2 + 0.005, -fz - 0.062, g);
-    const cl = OPB_Y - 0.5 - H / 2;
+    const cl = OPB_WY - 0.5 - H / 2;
     put(cyl(0.007, cl, mBlack, 10), 0.02, -H / 2 - cl / 2, -0.01, g);
     put(box(0.09, 0.12, 0.06, M(0x9aa4ad)), 0.02, -H / 2 - cl - 0.05, -fz - 0.02, g);
+    if (EMB) {                                                        // 主模擬會把不動的零件合併：只留 EMO、EN-SW 和一個看不見的點擊範圍
+      const hit = put(box(W, H, D, mBody), 0, 0, 0, g); hit.visible = false;
+      [hit, emo, en].forEach(o => { o.userData.opBox = f; opBoxes.push(o); opKeep.push(o); });
+      return;
+    }
     parts.forEach(o => { o.userData.opBox = f; opBoxes.push(o); });
   }
   if (EMB) put(label(EMB.floor + 'F', 0.9), -1.9, base(EMB.floor) + 1.2, 1.9);   // 樓層名牌貼在井道旁
@@ -489,7 +498,7 @@
     // ---- 每層操作箱（OPERATION BOX）：手持式觸控面板，掛在井道旁的掛架上，在人員高度 ----
     //   點操作箱會走到它前面、打開觸控面板（js/lifter_hmi.js）
     buildOpBox(f, b);
-    put(label('操作箱', 0.2, '#c9d2da'), SH + 0.25, b + 1.62, OPB_Z);
+    put(label('操作箱', EMB ? 0.08 * OPB_K : 0.2, '#c9d2da'), EMB ? OPB_PX : SH + 0.25, b + OPB_PY + (EMB ? 0.2 * OPB_K : 0.27), OPB_Z);
     // ---- 天車軌道：沿 x 通過 B、C1 正上方 ----
     //   C 形斷面：頂板＋兩側壁＋底部兩片內翻的走行面，中間開槽讓天車吊下來；走行部在軌道裡面
     if (EMB && f === EMB.floor) return;                                 // 主模擬那一層：天車軌道就是主場景的軌道
@@ -705,7 +714,7 @@
         if (Math.abs(cr - r.cross) > 0.3 || al < r.lo - 0.05 || al > r.hi + 0.05 || cvAng[r.id] === al) return;
         cvAng[r.id] = al; setTrack(r.id, al);
       });
-      ['A', 'B', 'C'].forEach(k => {                                 // 轉向機上的皮帶：沿那一節目前的方向
+      if (TRANS[f]) ['A', 'B', 'C'].forEach(k => {                   // 轉向機上的皮帶：沿那一節目前的方向
         const u = TRANS[f][k], dx = x - u.x, dz = z - u.z, r = s.rot[f + k];
         if (Math.abs(dx) > TS / 2 + 0.05 || Math.abs(dz) > TS / 2 + 0.05) return;
         const al = dx * Math.cos(r) - dz * Math.sin(r);
@@ -727,39 +736,58 @@
     let s = init(), q = [], cur = null, snap = null, el = 0, done = null;
     s.cage = F0; s.oht.f = F0; s.foup = { m: 'none' };
     const clone = o => JSON.parse(JSON.stringify(o));
-    const ST = (d, f) => ({ d, f });
-    const reset = F => ST(0.6, (s, p) => ['A', 'B', 'C'].forEach(k => { s.rot[F + k] = lerp(s.rot[F + k], k === 'C' ? RZ : 0, p); }));   // 轉向機轉回待命方向
-    const cageTo = F => ({ d: sn => 1.2 + 1.1 * Math.abs(sn.cage - F), f: (s, p) => { s.cage = lerp(s.cage, F, p); } });
-    const door = (F, open) => ST(1.6, (s, p) => { const c = open ? p : 1 - p; s.cd = c; s.fd[F] = c; });
+    const ST = (d, f, il) => ({ d, f, il }), BT = (d, f, il) => ({ d, f, il, belt: true });   // il：I/L 訊號；belt：輸送帶在動的步驟（操作箱手動操作碰不到）
+    const IL_L = A, IL_U = B, IL_H = ['在荷確認'], IL_C = ['Access Comp', 'AccessCompAns'];
+    const reset = F => BT(0.6, (s, p) => ['A', 'B', 'C'].forEach(k => { s.rot[F + k] = lerp(s.rot[F + k], k === 'C' ? RZ : 0, p); }));   // 轉向機轉回待命方向
+    const cageTo = (F, il) => ({ d: sn => 1.2 + 1.1 * Math.abs(sn.cage - F), f: (s, p) => { s.cage = lerp(s.cage, F, p); }, il });
+    const door = (F, open, il) => ST(1.6, (s, p) => { const c = open ? p : 1 - p; s.cd = c; s.fd[F] = c; }, il);
     // 只畫 F0 這一層：送上樓＝車廂載著 FOUP 升進天花板就結束；從樓上下來＝車廂（已經在上面）帶著 FOUP 降下來
     const tripOut = () => [
       reset(F0),
-      ST(3.8, (s, p) => route(s, F0, [[TC_X, PZ], [TC_X, TB_Z], { rot: ['C'], to: 0 }, [TA_X, TB_Z]], p)),
-      ST(3.6, (s, p) => route(s, F0, [[TA_X, TB_Z], { rot: ['B', 'A'], to: RZ }, [TA_X, 0]], p)),
-      ST(2.2, (s, p) => route(s, F0, [[TA_X, 0], { rot: ['A'], to: 0 }, [HAND_X, 0]], p)),
-      cageTo(F0), door(F0, 1),
-      ST(2, (s, p) => { s.fy = p; }),
-      ST(1.3, (s, p) => { s.foup = { m: 'fork' }; s.fz = p; }),
-      ST(2, (s, p) => { s.fy = 1 - p; }),
-      door(F0, 0), cageTo(FU),
+      BT(3.8, (s, p) => route(s, F0, [[TC_X, PZ], [TC_X, TB_Z], { rot: ['C'], to: 0 }, [TA_X, TB_Z]], p)),
+      BT(3.6, (s, p) => route(s, F0, [[TA_X, TB_Z], { rot: ['B', 'A'], to: RZ }, [TA_X, 0]], p)),
+      BT(2.2, (s, p) => route(s, F0, [[TA_X, 0], { rot: ['A'], to: 0 }, [HAND_X, 0]], p), ['Load req']),
+      cageTo(F0, ['Load req']), door(F0, 1, IL_L),                      // ← OUT_MECH：FOUP 已經在 LD 上，從這裡開始是車廂的動作
+      ST(2, (s, p) => { s.fy = p; }, IL_L),
+      ST(1.3, (s, p) => { s.foup = { m: 'fork' }; s.fz = p; }, IL_L),
+      ST(2, (s, p) => { s.fy = 1 - p; }, IL_H.concat('Access')),
+      door(F0, 0, IL_H.concat(IL_C)), cageTo(FU, IL_H),
     ];
+    const OUT_MECH = 4, IN_BELT = 7;                                    // tripOut 從第幾步起是車廂取貨；tripIn 從第幾步起是輸送帶送往 B1
     const tripIn = () => [
       cageTo(FU),                                                       // 車廂停在本層的話，先空車上去
       ST(0.05, s => { s.foup = { m: 'fork' }; s.fz = 1; s.fy = 0; s.fr = FOUP_R - RZ; }),   // 上層的轉向機已經轉過淨 90°（C +90、B -90、A +90），下來經 TRA 再轉 RZ，到 B1 剛好是 Port 的朝向
-      cageTo(F0), door(F0, 1),
-      ST(2, (s, p) => { s.fy = p; }),
-      ST(1.3, (s, p) => { s.fz = 1 - p; }),
-      ST(2.4, (s, p) => { s.foup = { m: 'cv', f: F0, x: HAND_X, z: 0 }; s.fy = p < .5 ? 1 - p * 2 : 0; const c = p < .5 ? 1 : 1 - (p - .5) * 2; s.cd = c; s.fd[F0] = c; }),
-      reset(F0),
-      ST(3.4, (s, p) => route(s, F0, [[HAND_X, 0], [TA_X, 0], { rot: ['A', 'B'], to: RZ }, [TA_X, TB_Z]], p)),
-      ST(2, (s, p) => route(s, F0, [[TA_X, TB_Z], [TA_X, PZ]], p)),
+      cageTo(F0, IL_H), door(F0, 1, IL_U),
+      ST(2, (s, p) => { s.fy = p; }, IL_U),
+      ST(1.3, (s, p) => { s.fz = 1 - p; }, IL_U),
+      ST(2.4, (s, p) => { s.foup = { m: 'cv', f: F0, x: HAND_X, z: 0 }; s.fy = p < .5 ? 1 - p * 2 : 0; const c = p < .5 ? 1 : 1 - (p - .5) * 2; s.cd = c; s.fd[F0] = c; }, IL_C),
+      reset(F0),                                                        // ← IN_BELT
+      BT(3.4, (s, p) => route(s, F0, [[HAND_X, 0], [TA_X, 0], { rot: ['A', 'B'], to: RZ }, [TA_X, TB_Z]], p)),
+      BT(2, (s, p) => route(s, F0, [[TA_X, TB_Z], [TA_X, PZ]], p)),
     ];
-    let pio = '';
+    let pio = '', run = true, man = null, kind = '', step = 0, cyc = 0, lastCyc = 0;   // run：自動運轉中（操作箱的 START／STOP）；man：操作箱手動操作的狀態（取代 s 顯示）
+    const shown = () => man || s;
+    const finish = f => { cur = null; q = []; lastCyc = cyc; const d = done; done = null; s.foup = f === F0 ? s.foup : { m: 'none' }; if (d) d(f); };   // f：FOUP 最後在哪一層
+    // 手動操作後按 START（各軸都在原點、門都關好）：從手動操作後的狀態接著做，依 FOUP 現在在哪決定剩下的步驟
+    function adopt(m) {
+      const nx = cur || q[0];
+      if (done && nx && nx.belt && JSON.stringify(m.foup) === JSON.stringify(s.foup)) {   // FOUP 還在輸送帶上走：車廂換成新的位置，輸送帶從停下來的地方繼續
+        [s, snap].forEach(o => { if (o) { o.cage = m.cage; o.cd = m.cd; o.fd = clone(m.fd); o.fy = m.fy; o.fz = m.fz; } });
+        return '輸送帶從停下來的地方繼續';
+      }
+      s = clone(m); cur = null; q = [];
+      if (!done) return '等下一個搬送';
+      if (s.foup.m === 'cv' && s.foup.f !== F0) { const f = s.foup.f; finish(f); return `FOUP 在 ${f}F 的 LD 上，由 ${f}F 接走，這一趟結束`; }
+      if (s.foup.m === 'cv') s.foup.x = HAND_X;
+      if (kind === 'out') { q = tripOut().slice(OUT_MECH); step = OUT_MECH; return 'FOUP 在 LD 上，車廂過來取貨'; }
+      if (s.foup.m === 'none') { q = tripIn(); step = 0; return `車廂重新去 ${FU}F 載貨`; }
+      q = tripIn().slice(IN_BELT); step = IN_BELT; return `FOUP 在 LD 上，輸送帶送到 B1`;
+    }
     apply(s, '');
     // 效能：這座 Lifter 有三千多個小零件，主模擬每個零件一次繪製呼叫會非常卡。
     //   不會動的零件依材質合併成一個網格；會動的（車廂、叉子、門、轉向機、鏈條、配重、E84 燈）各自當一個單位，裡面不動的零件也合併
     const dyn = new Set([cage, cageDoor, zCar, forkBase, forkMid, forkTop, cw, ...chainC, ...chainW, ...sprockets,
-      ...PF.map(f => floorDoors[f]), ...PF.flatMap(f => ['A', 'B', 'C'].map(k => TRANS[f][k].rg)), ...PF.flatMap(f => Object.values(pioLeds[f]))]);
+      ...PF.map(f => floorDoors[f]), ...PF.flatMap(f => ['A', 'B', 'C'].map(k => TRANS[f][k].rg)), ...PF.flatMap(f => Object.values(pioLeds[f])), ...opKeep]);
     const matKey = m => [m.type, m.color && m.color.getHex(), m.emissive && m.emissive.getHex(), m.emissiveIntensity, m.metalness, m.roughness,
       m.transparent, m.opacity, m.side, m.depthWrite, m.map ? m.map.uuid : ''].join('|');
     function mergeStatic(box0) {
@@ -790,10 +818,13 @@
     EMB.api = {
       geo: { PZ, SH, TA_X, TC_X, CV_TOP, RAIL_Y, TOP, FOUP_R, base, F0, FU },
       busy: () => !!cur || q.length > 0,
+      ready: () => run && !man,                                           // 可以開始新的一趟（操作箱沒有停止、沒有切手動）
+      mode: () => man ? 'manual' : run ? 'auto' : 'stop',
       // 給「系統功能」顯示：車廂在哪一層（小數＝移動中）、本層樓層門開度、FOUP 在哪（cv 輸送帶／fork 車廂裡／none）
-      state: () => ({ cage: s.cage, door: s.fd[F0] || 0, foup: s.foup.m, x: s.foup.x }),
-      // kind 'out'：FOUP 在 F0 的 C1，送上樓；'in'：從樓上帶一個 FOUP 下來送到 F0 的 B1。走完呼叫 cb
-      start(kind, cb) {
+      state: () => { const s = shown(); return { cage: s.cage, door: s.fd[F0] || 0, foup: s.foup.m, x: s.foup.x }; },
+      // kind 'out'：FOUP 在 F0 的 C1，送上樓；'in'：從樓上帶一個 FOUP 下來送到 F0 的 B1。走完呼叫 cb（FOUP 最後在哪一層）
+      start(kd, cb) {
+        kind = kd; step = 0; cyc = 0;
         if (kind === 'out') { s.foup = { m: 'cv', f: F0, x: TC_X, z: PZ }; s.fr = FOUP_R; q = tripOut(); }
         else { s.foup = { m: 'none' }; q = tripIn(); }
         cur = null; done = cb;
@@ -812,15 +843,44 @@
       },
       pio(k) { pio = k; },                                                // 主模擬天車在 C1／B1 交握中：亮那個 Port 的 E84 燈
       // FOUP 在 Lifter 區域座標的位置與朝向；沒有 FOUP 時 null；在車廂裡、車廂升進天花板時 hidden
-      foup: () => s.foup.m === 'none' ? null : { p: foupPos, r: s.fr, hidden: s.foup.m === 'fork' && foupPos.y + 0.2 > CUT },   // FOUP 一半以上進到天花板就不畫（主模擬的 FOUP 不能裁切）
+      foup: () => { const s = shown(); return s.foup.m === 'none' ? null : { p: foupPos, r: s.fr, hidden: s.foup.m === 'fork' ? foupPos.y + 0.2 > CUT : s.foup.f !== F0 }; },   // FOUP 一半以上進到天花板就不畫（主模擬的 FOUP 不能裁切）
       tick(dt) {
-        if (!cur && q.length) { cur = q.shift(); snap = clone(s); el = 0; cur.dd = typeof cur.d === 'function' ? cur.d(snap) : cur.d; }
-        if (cur) {
-          el += dt; const p = clamp(el / cur.dd);
-          s = clone(snap); cur.f(s, ease(p));
-          if (p >= 1) { cur = null; if (!q.length && done) { const d = done; done = null; d(); } }
+        if (run && !man) {
+          if (!cur && q.length) { cur = q.shift(); step++; snap = clone(s); el = 0; cur.dd = typeof cur.d === 'function' ? cur.d(snap) : cur.d; }
+          if (cur) {
+            el += dt; cyc += dt; const p = clamp(el / cur.dd);
+            s = clone(snap); cur.f(s, ease(p));
+            if (p >= 1) { cur = null; if (!q.length && done) finish(kind === 'out' ? FU : F0); }
+          }
         }
-        apply(s, pio);
+        apply(shown(), pio);
+      },
+      // 每張畫面一次：操作箱面板（js/lifter_hmi.js）。dt＝模擬走了幾秒（機構動作用）、rt＝實際過了幾秒（按鈕按住的時間用）
+      frame(dt, rt) {
+        const H = window.LIFTER; if (!H || !H.hook) return;
+        const r = { s, idx: Math.max(0, step - 1), il: run && cur && cur.il || [] };
+        man = H.hook(r, dt, rt) ? r.s : null;
+        apply(shown(), pio);
+      },
+    };
+    // 給操作箱面板用的介面（跟 lifter.html 最後面那份同樣的欄位）。面板的計算都在區域座標裡做，所以相機也換成區域座標的一份
+    const lcam = new THREE.PerspectiveCamera(), ri = new THREE.Matrix4(), rq = new THREE.Quaternion(), rs = new THREE.Vector3(), rp = new THREE.Vector3();
+    window.LIFTER = { embed: true, state, S, starts, tot, FLOORS, SIG, HAND_X, opBoxes, canvas: EMB.canvas, boxFloors: PF, hook: null, post: null, seeDist: 1.4 * EMB.K,
+      get play() { return run; }, setPlay(v) { run = v; },
+      flowNow: () => s, adopt,
+      pickCam: EMB.camera,
+      get camera() {
+        const c = EMB.camera; scene.matrixWorld.decompose(rp, rq, rs); ri.copy(scene.matrixWorld).invert();
+        lcam.fov = c.fov; lcam.aspect = c.aspect; lcam.near = c.near * EMB.K; lcam.far = c.far * EMB.K; lcam.updateProjectionMatrix();
+        lcam.position.copy(c.position).applyMatrix4(ri); lcam.quaternion.copy(rq).invert().multiply(c.quaternion); lcam.updateMatrixWorld();
+        return lcam;
+      },
+      opScreen: f => ({ x: OPB_PX + (OPB_D / 2 + 0.0046) * OPB_K, y: base(f) + OPB_PY + OPS.dy * OPB_K, z: OPB_Z, w: OPS.w * OPB_K, h: OPS.h * OPB_K }),
+      // AUTO RUN MONITOR 顯示的資料：現在這一趟從哪一層到哪一層、第幾步、上一趟花幾秒
+      monitor() {
+        if (!done) return { from: 0, to: 0, move: 0, main: 0, load: 0, unld: 0, cycle: lastCyc };
+        const o = kind === 'out', i = step - 1, a = OUT_MECH + 1;
+        return { from: o ? F0 : FU, to: o ? FU : F0, move: o ? (i < a + 5 ? F0 : FU) : (i < 1 ? FU : F0), main: step, load: o && i >= a && i < a + 5 ? i - a + 1 : 0, unld: !o && i >= 3 && i < IN_BELT ? i - 2 : 0, cycle: lastCyc };
       },
     };
     return;

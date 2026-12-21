@@ -6,58 +6,66 @@
 //     AUTO：START／STOP 就是播放／暫停自動流程
 //     MANUAL：面板拿一份自己的狀態（車廂、門、叉子、FOUP）取代流程，按鈕直接動它；切回 AUTO 按 START 時
 //       狀態跟流程一樣就接著跑，不一樣（而且各軸在原點、門都關好）就從頭開始新的循環
+//   主模擬（index.html）也用這個檔：人員視角走到 LFT01 的操作箱前操作，動的是主模擬那座 Lifter 和裡面的 FOUP；
+//     L.embed＝主模擬，介面由 lifter3d.js 的嵌入模式提供（座標都是 Lifter 的區域座標）
 (function () {
-  const L = window.LIFTER; if (!L || !window.THREE) return;
+  const L = window.LIFTER; if (!L || !window.THREE || !THREE.CSS3DRenderer) return;
   const FL = L.FLOORS, Y_MM = 1550, Z_MM = 90, FH_MM = 5000;
   const $ = id => document.getElementById(id);
 
   // ---------- 樣式 ----------
   const css = document.createElement('style');
   css.textContent = `
-#hmi{position:absolute;right:12px;bottom:12px;width:min(470px,calc(100% - 24px));background:rgba(17,22,28,.9);border:1px solid #2c3640;border-radius:10px;padding:9px 12px 10px;box-sizing:border-box;
+#lhmi{position:absolute;right:12px;bottom:12px;width:min(470px,calc(100% - 24px));background:rgba(17,22,28,.9);border:1px solid #2c3640;border-radius:10px;padding:9px 12px 10px;box-sizing:border-box;
   display:none;user-select:none;-webkit-user-select:none}
-#hmi .bt{display:flex;align-items:center;gap:5px;margin-bottom:6px;font-size:13px;color:#c9d2da;flex-wrap:wrap}
-#hmi .bt b{font-size:14px;color:#e6e9ec;margin-right:4px}
-#hmi .ft{padding:2px 7px;font-size:12px}
-#hmi .x{margin-left:auto;padding:2px 9px}
-#hmi .bd{display:flex;gap:10px;align-items:flex-start}
-#hcss{position:absolute;left:0;top:0;pointer-events:none}
-#hscr{pointer-events:auto;width:536px;height:400px;background:#dde4e8;color:#111;border:7px solid #0d1013;border-radius:4px;box-sizing:border-box;padding:6px;position:relative;
+#lhmi .bt{display:flex;align-items:center;gap:5px;margin-bottom:6px;font-size:13px;color:#c9d2da;flex-wrap:wrap}
+#lhmi .bt b{font-size:14px;color:#e6e9ec;margin-right:4px}
+#lhmi .ft{padding:2px 7px;font-size:12px}
+#lhmi .x{margin-left:auto;padding:2px 9px}
+#lhmi .bd{display:flex;gap:10px;align-items:flex-start}
+#lhCss{position:absolute;left:0;top:0;pointer-events:none}
+#lhScr{pointer-events:auto;width:536px;height:400px;background:#dde4e8;color:#111;border:7px solid #0d1013;border-radius:4px;box-sizing:border-box;padding:6px;position:relative;
   font-family:Consolas,"Microsoft JhengHei",monospace;font-size:12px;display:flex;flex-direction:column;gap:5px;overflow:hidden;touch-action:none}
-#hscr .hd{display:flex;gap:5px;height:38px;flex:none}
-#hscr .clk{border:1px solid #333;background:#fff;padding:0 6px;display:flex;align-items:center;font-size:14px}
-#hscr .ttl{flex:1;display:flex;align-items:center;justify-content:center;font-weight:bold;font-size:17px;text-align:center;line-height:1.05;border-bottom:2px solid #333}
-#hscr .k,#hscr .lp,#hscr .v,#hscr .bl0{display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.12;box-sizing:border-box;border-radius:3px;padding:2px;position:relative;min-height:30px}
-#hscr .k{border:2px outset #f2f5f6;background:#c4ccd1;cursor:pointer}
-#hscr .k.dn{border-style:inset;filter:brightness(.9)}
-#hscr .k.on{background:#f2d24b}
-#hscr .k.ng{color:#888}
-#hscr .lp{border:1px solid #555;background:#a3abb0}
-#hscr .lp.on{background:#73e06c}
-#hscr .lp.er.on{background:#ff5d4d;color:#fff}
-#hscr .on.bl,#hscr .bl{animation:hbl .6s steps(1) infinite}
+#lhScr .hd{display:flex;gap:5px;height:38px;flex:none}
+#lhScr .clk{border:1px solid #333;background:#fff;padding:0 6px;display:flex;align-items:center;font-size:14px}
+#lhScr .ttl{flex:1;display:flex;align-items:center;justify-content:center;font-weight:bold;font-size:17px;text-align:center;line-height:1.05;border-bottom:2px solid #333}
+#lhScr .k,#lhScr .lp,#lhScr .v,#lhScr .bl0{display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.12;box-sizing:border-box;border-radius:3px;padding:2px;position:relative;min-height:30px}
+#lhScr .k{border:2px outset #f2f5f6;background:#c4ccd1;cursor:pointer}
+#lhScr .k.dn{border-style:inset;filter:brightness(.9)}
+#lhScr .k.on{background:#f2d24b}
+#lhScr .k.ng{color:#888}
+#lhScr .lp{border:1px solid #555;background:#a3abb0}
+#lhScr .lp.on{background:#73e06c}
+#lhScr .lp.er.on{background:#ff5d4d;color:#fff}
+#lhScr .on.bl,#lhScr .bl{animation:hbl .6s steps(1) infinite}
 @keyframes hbl{50%{background:#c4ccd1}}
-#hscr .v{border:1px solid #333;background:#fff;justify-content:flex-end;padding:2px 6px;font-size:13px}
-#hscr .bl0{border:1px solid #888;background:#cfd6da}
-#hscr .g{border:1px solid #333;position:relative;padding:11px 5px 5px;border-radius:2px}
-#hscr .g>.gt{position:absolute;top:-8px;left:50%;transform:translateX(-50%);background:#dde4e8;padding:0 5px;font-size:11px;white-space:nowrap}
-#hscr .pb{position:absolute;left:0;bottom:0;height:4px;background:#1d8a4a}
-#hscr .note{font-size:11px;border:1px solid #333;background:#fff;padding:3px 5px}
-#hscr .row{display:grid;gap:5px}
-#hscr .pop{position:absolute;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center}
-#hscr .pop>div{background:#dde4e8;border:2px solid #222;padding:12px;width:260px;display:flex;flex-direction:column;gap:8px}
-#hscr .tb{width:100%;border-collapse:collapse;font-size:12px}
-#hscr .tb td,#hscr .tb th{border:1px solid #555;padding:2px 4px;height:24px;background:#fff}
-#hscr .tb th{background:#c8d0d5;font-weight:normal}
-#hscr .lst{border:1px solid #333;background:#fff;flex:1;font-size:12px;overflow:hidden}
-#hscr .lst div{border-bottom:1px solid #ccc;padding:2px 5px;height:18px;white-space:nowrap}
-#hmi .side{display:flex;flex-direction:column;align-items:center;gap:3px;width:54px;font-size:11px;color:#c9d2da;flex:none}
-#hemo{width:36px;height:36px;border-radius:50%;background:radial-gradient(circle at 40% 35%,#ff7a6a,#b40d0d 70%);border:4px solid #e8c21c;cursor:pointer;box-sizing:content-box}
-#hemo.dn{transform:scale(.9);filter:brightness(.7)}
-#hmi .msg{color:#f5c66a;font-size:13px;min-height:19px;line-height:1.45}
-#hmi .far{color:#9fd77a;font-size:13px;line-height:1.45}
-#hmi .hlp{color:#8a96a3;font-size:12px;line-height:1.45}
-#hmode{position:absolute;left:50%;top:52px;transform:translateX(-50%);background:#4a3a12;color:#f5c66a;border:1px solid #8a6a20;border-radius:6px;padding:4px 12px;font-size:13px;display:none}
+#lhScr .v{border:1px solid #333;background:#fff;justify-content:flex-end;padding:2px 6px;font-size:13px}
+#lhScr .bl0{border:1px solid #888;background:#cfd6da}
+#lhScr .g{border:1px solid #333;position:relative;padding:11px 5px 5px;border-radius:2px}
+#lhScr .g>.gt{position:absolute;top:-8px;left:50%;transform:translateX(-50%);background:#dde4e8;padding:0 5px;font-size:11px;white-space:nowrap}
+#lhScr .pb{position:absolute;left:0;bottom:0;height:4px;background:#1d8a4a}
+#lhScr .note{font-size:11px;border:1px solid #333;background:#fff;padding:3px 5px}
+#lhScr .row{display:grid;gap:5px}
+#lhScr .pop{position:absolute;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center}
+#lhScr .pop>div{background:#dde4e8;border:2px solid #222;padding:12px;width:260px;display:flex;flex-direction:column;gap:8px}
+#lhScr .tb{width:100%;border-collapse:collapse;font-size:12px}
+#lhScr .tb td,#lhScr .tb th{border:1px solid #555;padding:2px 4px;height:24px;background:#fff}
+#lhScr .tb th{background:#c8d0d5;font-weight:normal}
+#lhScr .lst{border:1px solid #333;background:#fff;flex:1;font-size:12px;overflow:hidden}
+#lhScr .lst div{border-bottom:1px solid #ccc;padding:2px 5px;height:18px;white-space:nowrap}
+#lhmi .side{display:flex;flex-direction:column;align-items:center;gap:3px;width:54px;font-size:11px;color:#c9d2da;flex:none}
+#lhEmo{width:36px;height:36px;border-radius:50%;background:radial-gradient(circle at 40% 35%,#ff7a6a,#b40d0d 70%);border:4px solid #e8c21c;cursor:pointer;box-sizing:content-box}
+#lhEmo.dn{transform:scale(.9);filter:brightness(.7)}
+#lhmi .msg{color:#f5c66a;font-size:13px;min-height:19px;line-height:1.45}
+#lhmi .far{color:#9fd77a;font-size:13px;line-height:1.45}
+#lhmi .hlp{color:#8a96a3;font-size:12px;line-height:1.45}
+#lhMode{position:absolute;left:50%;top:52px;transform:translateX(-50%);background:#4a3a12;color:#f5c66a;border:1px solid #8a6a20;border-radius:6px;padding:4px 12px;font-size:13px;display:none}
+#lhmi.emb{position:fixed;right:auto;left:12px;bottom:46px;width:min(470px,calc(100% - 360px));min-width:300px;z-index:20}
+#lhmi.emb button.on{background:#2f5d8a;border-color:#4b87c2}
+#lhmi.emb .bt .ft[data-f]{display:none}
+#lhCss.emb{overflow:hidden}
+#lhScr,#lhScr *{box-sizing:border-box}
+#lhMode.emb{position:fixed;top:14px;z-index:20}
 `;
   document.head.appendChild(css);
 
@@ -213,7 +221,7 @@
     return a.foup.m !== 'cv' || (a.foup.f === b.foup.f && n(a.foup.x, b.foup.x) && n(a.foup.z, b.foup.z));
   }
   const homeOk = s => cfOf(s) && s.cd < 0.002 && FL.every(f => s.fd[f] < 0.002) && s.fy < 0.002 && s.foup.m !== 'fork';
-  const flowNow = () => L.state(Math.min(L.t, L.tot - 0.001)).s;
+  const flowNow = () => L.flowNow ? L.flowNow() : L.state(Math.min(L.t, L.tot - 0.001)).s;
   function readyWhy() {
     if (H.mode !== 'auto') return 'MANUAL 模式不能自動運轉，先在 MAIN MENU 按 AUTO MODE';
     if (errOn()) return '異常中，先到 ERROR DISPLAY 排除';
@@ -226,6 +234,7 @@
     const why = readyWhy(); if (why) { msg('不能啟動：' + why); if (L.play) L.setPlay(false); return false; }
     if (H.ms) {
       if (sameAsFlow(H.ms, flowNow())) msg('自動運轉從停下來的地方繼續');
+      else if (L.adopt) msg('自動運轉啟動：' + L.adopt(H.ms));          // 主模擬：依 FOUP 現在的位置接著做
       else { L.C0 = cfOf(H.ms); L.t = 0; msg(`手動操作後狀態跟流程不一樣：從頭開始新的循環（車廂從 ${L.C0}F 出發）`); }
       H.ms = null;
     } else msg('自動運轉啟動');
@@ -606,16 +615,16 @@
         G('DATA MONITOR', `<div style="display:flex;flex-direction:column;gap:8px">${K('pg:arm', 'AUTO RUN<br>MONITOR', '', 'height:44px')}${K('pg:arr', 'AUTO RUN<br>RESULTS', '', 'height:44px')}${K('pg:mt', 'EQUIPMENT<br>MOVE TIME/COUNT', '', 'height:44px')}</div>`) +
         G('SIGNAL MONITOR', `<div style="display:flex;flex-direction:column;gap:8px">${K('pg:io', 'I/O DEVICE<br>MONITOR', '', 'height:44px')}${K('pg:il', 'I/L MONITOR', '', 'height:44px')}${B0('height:44px')}</div>`), 'flex:1;align-items:start;gap:14px;margin-top:10px');
       case 'arm': {
-        const r = H.lastR, run = !H.ms, i = r ? r.idx : 0;
-        const fF = run && FLOW.from ? FLOW.from + 'F' : '—', tF = run && FLOW.to ? FLOW.to + 'F' : '—', mv = run ? FLOW.move[i] + 'F' : '—';
-        const ld = run && i >= FLOW.l0 && i <= FLOW.l1 ? i - FLOW.l0 + 1 : 0, ud = run && i >= FLOW.u0 && i <= FLOW.u1 ? i - FLOW.u0 + 1 : 0;
+        const r = H.lastR, run = !H.ms, i = r ? r.idx : 0, fl = v => run && v ? v + 'F' : '—';
+        const X = L.monitor ? L.monitor() : { from: FLOW.from, to: FLOW.to, move: FLOW.move[i], main: i + 1, load: i >= FLOW.l0 && i <= FLOW.l1 ? i - FLOW.l0 + 1 : 0, unld: i >= FLOW.u0 && i <= FLOW.u1 ? i - FLOW.u0 + 1 : 0, cycle: L.tot };
+        const fF = fl(X.from), tF = fl(X.to), mv = fl(X.move), ld = run ? X.load : 0, ud = run ? X.unld : 0;
         const top = FL[FL.length - 1], hh = 250 / FL.length, cy = (top - s.cage) * hh;
         const shaft = FL.slice().reverse().map(x => `<div style="height:${hh}px;border-bottom:1px solid #999;display:flex;align-items:center;padding-left:4px;box-sizing:border-box">${x}F</div>`).join('');
         return HD('AUTO RUN MONITOR', 'MAIN') + R('130px 1fr 80px',
           `<div style="display:flex;flex-direction:column;gap:3px">` + G('MEMORY', R('48px 1fr', `<span>From</span>${V(fF)}<span>To</span>${V(tF)}<span>Move</span>${V(mv)}`, 'align-items:center')) +
-          G('STEP DATA', R('48px 1fr', `<span>Main</span>${V(run ? i + 1 : 0)}<span>Load</span>${V(ld)}<span>UnLd</span>${V(ud)}`, 'align-items:center')) + '</div>' +
+          G('STEP DATA', R('48px 1fr', `<span>Main</span>${V(run ? X.main : 0)}<span>Load</span>${V(ld)}<span>UnLd</span>${V(ud)}`, 'align-items:center')) + '</div>' +
           `<div style="position:relative;border:1px solid #333;background:#fff;height:252px">${shaft}<div style="position:absolute;left:46px;right:14px;top:${cy + 3}px;height:${hh - 6}px;background:${s.foup.m === 'fork' ? '#f2a33a' : '#7fb6e6'};border:2px solid #234;box-sizing:border-box;display:flex;align-items:center;justify-content:center;font-size:11px">CAGE${s.foup.m === 'fork' ? ' (FOUP)' : ''}</div></div>` +
-          `<div style="display:flex;flex-direction:column;justify-content:flex-end;gap:3px"><span>1CYCLE</span>${V(L.tot.toFixed(1))}</div>`, 'flex:1');
+          `<div style="display:flex;flex-direction:column;justify-content:flex-end;gap:3px"><span>1CYCLE</span>${V(X.cycle.toFixed(1))}</div>`, 'flex:1');
       }
       case 'arr': return HD('AUTO RUN RESULTS', 'BACK') + `<table class="tb" style="margin-top:14px;font-size:14px"><tr><th>MOVE COUNT</th><td style="text-align:right">${H.st.move} 回</td></tr>` +
         `<tr><th>MOVE TIME</th><td style="text-align:right">${hms(H.st.moveT)}</td></tr><tr><th>TRANSFER COUNT</th><td style="text-align:right">${H.st.xfer} 回</td></tr></table>`;
@@ -636,7 +645,7 @@
         return HD('I/O MONITOR<br>[X00～X0F]', 'BACK') + R('1fr 1fr', X.map(([a, n, on]) => P(`${a}　${n}`, on, '', 'justify-content:flex-start;padding-left:8px;min-height:26px')).join(''), 'gap:4px');
       }
       case 'il': {
-        const on = !H.ms && H.lastR ? (L.S[H.lastR.idx].il || []) : [];
+        const on = !H.ms && H.lastR ? (H.lastR.il || L.S[H.lastR.idx].il || []) : [];
         return HD('I/L MONITOR', 'BACK') + R('1fr 1fr', L.SIG.map(n => P(n, on.includes(n), '', 'min-height:34px')).join(''), 'gap:8px;margin-top:10px');
       }
     }
@@ -662,17 +671,18 @@
   })();
 
   // ---------- DOM ----------
-  const box = document.createElement('div'); box.id = 'hmi';
-  box.innerHTML = `<div class="bt"><b id="hTitle"></b>${FL.map(x => `<button class="ft" data-f="${x}">${x}F</button>`).join('')}<button id="hBack" class="ft">回到操作箱前</button><button class="x" id="hX" title="離開操作箱">✕</button></div>
-    <div class="bd"><div class="side"><div id="hemo" title="EMO（再按一次＝旋轉復歸）；3D 操作箱上的紅色按鈕也可以按"></div><span>EMO</span><span id="hemoS" style="color:#f08a7a;text-align:center"></span></div>
-    <div class="side" style="width:64px"><button id="hEn" style="width:60px;padding:6px 2px;font-size:12px;line-height:1.25">EN-SW<br>OFF</button><span style="color:#8a96a3;text-align:center">背面致能開關</span></div>
-    <div style="flex:1"><div class="far" id="hFar"></div><div class="msg" id="hMsg"></div><div class="hlp" id="hHelp"></div></div></div>`;
+  const box = document.createElement('div'); box.id = 'lhmi';
+  box.innerHTML = `<div class="bt"><b id="lhTitle"></b>${FL.map(x => `<button class="ft" data-f="${x}">${x}F</button>`).join('')}<button id="lhBack" class="ft">回到操作箱前</button><button class="x" id="lhX" title="離開操作箱">✕</button></div>
+    <div class="bd"><div class="side"><div id="lhEmo" title="EMO（再按一次＝旋轉復歸）；3D 操作箱上的紅色按鈕也可以按"></div><span>EMO</span><span id="lhEmoS" style="color:#f08a7a;text-align:center"></span></div>
+    <div class="side" style="width:64px"><button id="lhEn" style="width:60px;padding:6px 2px;font-size:12px;line-height:1.25">EN-SW<br>OFF</button><span style="color:#8a96a3;text-align:center">背面致能開關</span></div>
+    <div style="flex:1"><div class="far" id="lhFar"></div><div class="msg" id="lhMsg"></div><div class="hlp" id="lhHelp"></div></div></div>`;
+  if (L.embed) box.classList.add('emb');
   document.body.appendChild(box);
-  const banner = document.createElement('div'); banner.id = 'hmode'; document.body.appendChild(banner);
+  const banner = document.createElement('div'); banner.id = 'lhMode'; if (L.embed) banner.classList.add('emb'); document.body.appendChild(banner);
   // 觸控螢幕本體：HTML 用 CSS3D 貼在 3D 操作箱的螢幕位置，跟著相機透視；直接用滑鼠點螢幕上的按鈕
-  const scr = document.createElement('div'); scr.id = 'hscr';
+  const scr = document.createElement('div'); scr.id = 'lhScr';
   const cssR = new THREE.CSS3DRenderer(), cssScene = new THREE.Scene(), scrObj = new THREE.CSS3DObject(scr);
-  cssR.domElement.id = 'hcss'; L.canvas.after(cssR.domElement);
+  cssR.domElement.id = 'lhCss'; if (L.embed) cssR.domElement.classList.add('emb'); L.canvas.after(cssR.domElement);
   scrObj.rotation.y = Math.PI / 2;                                  // 螢幕面朝 +x（車廂門口那一側）
   // CSS 那一層用放大 1000 倍的座標（公尺 → 公釐）：元素縮放接近 1，Chrome 點擊判定才準
   const KS = 1000, cssCam = new THREE.PerspectiveCamera();
@@ -685,17 +695,17 @@
     cssR.render(cssScene, cssCam);
   }
   const openBtn = document.createElement('button'); openBtn.id = 'vHmi'; openBtn.textContent = '操作箱面板';
-  $('top').appendChild(openBtn);
+  if (!L.embed) $('top').appendChild(openBtn);
   // 走到操作箱前面：相機飛到螢幕正前方約 0.6 m
-  function walkTo() { const o = L.opScreen(H.f); L.fly(new THREE.Vector3(o.x + 0.64, o.y + 0.07, o.z - 0.01), new THREE.Vector3(o.x, o.y + 0.02, o.z - 0.01), 1.4); }
+  function walkTo() { if (L.approach) return L.approach(); const o = L.opScreen(H.f); L.fly(new THREE.Vector3(o.x + 0.64, o.y + 0.07, o.z - 0.01), new THREE.Vector3(o.x, o.y + 0.02, o.z - 0.01), 1.4); }
   function show(f) {
     if (f && f !== H.f) { H.f = f; H.pg = 'opening'; H.pop = null; if (H.en) setEn(false); }
     H.open = true; box.style.display = 'block'; openBtn.classList.add('on'); place(); walkTo(); render(true);
   }
-  function hide() { H.open = false; box.style.display = 'none'; scrObj.visible = false; cssRender(); openBtn.classList.remove('on'); release(); $('vAll').click(); }
+  function hide() { H.open = false; box.style.display = 'none'; banner.style.display = 'none'; scrObj.visible = false; cssRender(); openBtn.classList.remove('on'); release(); L.canvas.style.cursor = ''; if (H.en) setEn(false); if (!L.embed) $('vAll').click(); }
   openBtn.onclick = () => H.open ? hide() : show();
-  $('hX').onclick = hide;
-  $('hBack').onclick = walkTo;
+  $('lhX').onclick = hide;
+  $('lhBack').onclick = walkTo;
   box.querySelectorAll('.ft[data-f]').forEach(b => b.onclick = () => show(+b.dataset.f));
   function emo(f) {
     audio(); H.emo[f] = !H.emo[f];
@@ -712,7 +722,7 @@
     });
   }
   L.opBoxes.forEach(o => { if (o.userData.emo || o.userData.ensw) { o.material = o.material.clone(); o.userData.z0 = o.position.z; } });
-  $('hemo').onclick = () => emo(H.f);
+  $('lhEmo').onclick = () => emo(H.f);
   // EN-SW：放開（OFF）時正在動的軸立刻停
   function setEn(v) {
     H.en = v;
@@ -720,7 +730,7 @@
     else msg(v ? 'EN-SW ON（握在中段）：可以操作按鈕' : 'EN-SW OFF');
     emoMesh(); render(true);
   }
-  $('hEn').onclick = () => { audio(); setEn(!H.en); };
+  $('lhEn').onclick = () => { audio(); setEn(!H.en); };
   L.hmiPress = k => { press(k); release(); render(true); return H.msg; };     // 測試用：照名稱按螢幕上的按鈕
   // 點螢幕：Chrome 在 CSS3D 透視裡的點擊判定不可靠，所以自己算——滑鼠射線打到螢幕平面，換算成畫面上的像素，找那裡的按鈕
   scr.style.pointerEvents = 'none';
@@ -744,8 +754,12 @@
   }
   // 用 capture 先攔下來：點在螢幕上就不讓 OrbitControls 轉視角
   window.addEventListener('pointerdown', e => {
-    if (e.target !== L.canvas) return;
-    const k = scrHit(e); if (k === null) return;
+    if (e.target !== L.canvas || e.button !== 0) return;
+    const k = scrHit(e);
+    if (k === null) {                                                   // 主模擬：點操作箱也在這裡先攔下來，不然會同時拖曳視角、點到後面的天車
+      if (L.embed && boxClick(e)) { e.stopPropagation(); e.preventDefault(); }
+      return;
+    }
     e.stopPropagation(); e.preventDefault();
     if (k) { press(k); render(true); }
   }, true);
@@ -758,24 +772,34 @@
 
   // 3D 裡點操作箱：走到那一層的操作箱前；點紅色 EMO 就是按 EMO
   const ray = new THREE.Raycaster(), mp = new THREE.Vector2(); let down = null;
-  L.canvas.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
-  L.canvas.addEventListener('pointerup', e => {
-    if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return; down = null;
+  function boxClick(e) {
+    if (L.embed && L.camera.position.x < L.opScreen(H.f).x) return false;   // 從井道後面看過去的不算
     const r = L.canvas.getBoundingClientRect();
     mp.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
-    ray.setFromCamera(mp, L.camera);
-    const hit = ray.intersectObjects(L.opBoxes, false)[0]; if (!hit) return;
-    const f = hit.object.userData.opBox;
-    if (hit.object.userData.emo && H.open && f === H.f) emo(f);
-    else if (hit.object.userData.ensw && H.open && f === H.f) setEn(!H.en);
+    ray.setFromCamera(mp, L.pickCam || L.camera);
+    const hit = ray.intersectObjects(L.opBoxes, false)[0]; if (!hit) return false;
+    const f = hit.object.userData.opBox, near = H.open && f === H.f && (!L.embed || scrObj.visible);
+    if (hit.object.userData.emo && near) emo(f);
+    else if (hit.object.userData.ensw && near) setEn(!H.en);
     else show(f);
-  });
+    return true;
+  }
+  if (!L.embed) {
+    L.canvas.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+    L.canvas.addEventListener('pointerup', e => {
+      if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return; down = null;
+      boxClick(e);
+    });
+  }
+  L.openBox = show; L.closeBox = hide;
+  L.info = () => ({ open: H.open, mode: H.mode, err: H.err.length ? H.err[0].code + ' ' + H.err[0].text : '' });   // 「系統功能」卡片顯示用
   // 每一幀畫完 3D 之後畫螢幕：離太遠或從背面看就不顯示（CSS3D 不會被別的東西擋住）
   L.post = () => {
+    if (H.open && L.active && !L.active()) hide();                    // 主模擬：離開人員視角就收起來
     if (!H.open) { if (scrObj.visible) { scrObj.visible = false; cssRender(); } return; }
     const cam = L.camera.position, d = cam.distanceTo(scrPos), front = cam.x > scrPos.x + 0.05;
-    scrObj.visible = d < 2.6 && front;
-    $('hFar').textContent = scrObj.visible ? '' : '離操作箱太遠，看不到螢幕：按「回到操作箱前」或在 3D 裡點操作箱';
+    scrObj.visible = d < (L.seeDist || 2.6) && front;
+    $('lhFar').textContent = scrObj.visible ? (L.note ? L.note() : '') : '離操作箱太遠，看不到螢幕：按「回到操作箱前」或在 3D 裡點操作箱';
     cssRender();
   };
 
@@ -784,18 +808,18 @@
     if (!H.open) return;
     if (!force && H.clock - rt < 0.08) return; rt = H.clock;
     const html = page(); if (html !== lastHtml) { scr.innerHTML = html; lastHtml = html; }
-    $('hTitle').textContent = `${H.f}F 操作箱`;
+    $('lhTitle').textContent = `${H.f}F 操作箱`;
     box.querySelectorAll('.ft[data-f]').forEach(b => b.classList.toggle('on', +b.dataset.f === H.f));
-    $('hemo').classList.toggle('dn', H.emo[H.f]);
-    $('hemoS').textContent = H.emo[H.f] ? '按下中' : '';
-    $('hEn').innerHTML = 'EN-SW<br>' + (H.en ? 'ON' : 'OFF'); $('hEn').classList.toggle('on', H.en);
-    $('hMsg').textContent = H.clock - H.msgT < 8 ? H.msg : '';
-    $('hHelp').textContent = HELP[H.pg] || '';
+    $('lhEmo').classList.toggle('dn', H.emo[H.f]);
+    $('lhEmoS').textContent = H.emo[H.f] ? '按下中' : '';
+    $('lhEn').innerHTML = 'EN-SW<br>' + (H.en ? 'ON' : 'OFF'); $('lhEn').classList.toggle('on', H.en);
+    $('lhMsg').textContent = H.clock - H.msgT < 8 ? H.msg : '';
+    $('lhHelp').textContent = HELP[H.pg] || '';
   }
 
   // ---------- 每一幀（lifter3d.js 的 loop 呼叫） ----------
-  L.hook = (r, dt) => {
-    H.clock += dt; H.last = r.s; H.lastR = r;
+  L.hook = (r, dt, rt = dt) => {                                      // rt：實際經過的時間（主模擬有加速、暫停，按住幾秒、蜂鳴器要用實際時間）
+    H.clock += rt; H.last = r.s; H.lastR = r;
     // 底下的「播放」按鈕也算 START：手動模式／異常中不能播
     if (L.play && (H.mode !== 'auto' || errOn() || H.ms)) {
       if (H.mode !== 'auto' || errOn()) { L.setPlay(false); msg(H.mode !== 'auto' ? 'MANUAL MODE 中不能自動運轉：先在操作箱面板切回 AUTO MODE' : '異常中不能運轉：先到 ERROR DISPLAY 排除'); if (!H.open) show(); }
@@ -806,10 +830,11 @@
     if (p && HOLD[p.k] && !p.fired && now() - p.t0 >= HOLD[p.k]) { p.fired = true; act(p.k); }
     tick(dt);
     stats(cur(), dt);
-    if (errOn() && !H.buzStop && H.clock - beepT > 0.5) { beepT = H.clock; beep(); }
+    if (errOn() && !H.buzStop && (H.open || !L.embed) && H.clock - beepT > 0.5) { beepT = H.clock; beep(); }
     banner.style.display = H.ms ? 'block' : 'none';
     banner.textContent = H.mode === 'manual' ? `MANUAL MODE${H.test ? '（TEST）' : ''}：自動流程暫停，Lifter 由操作箱面板操作` : '面板操作後的狀態：到 AUTO OPERATION 按 START 繼續';
     if (errOn()) { banner.style.display = 'block'; banner.textContent = `異常 ${H.err[0].code}：${H.err[0].text}（操作箱面板 ERROR DISPLAY）`; }
+    if (L.embed && !H.open) banner.style.display = 'none';
     render(false);
     if (H.ms) { r.s = H.ms; return true; }
     return false;

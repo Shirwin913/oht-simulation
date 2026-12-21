@@ -433,6 +433,16 @@ FIMS 開門動畫：每個 Load Port 開門口裡有一片 Load Port 門（深�
 
 ## 人員視角（js/walk.js）
 面板上方「🚶 人員視角」：站在地上、眼睛高度 1.65 m 看天車在頭上跑。W/A/S/D 或方向鍵走路、Shift 快走、按住滑鼠左鍵拖曳轉頭／抬頭、滾輪往前後一步、Esc 或再按一次按鈕回到俯瞰。
+
+### 用人員視角操作 Lifter（`js/lifter_hmi.js`）
+
+「系統功能 → 跨樓層 Lifter → 🚶 操作箱」會走到 LFT01 的 6F 操作箱前（人員視角走過去點操作箱也可以），直接點觸控螢幕。面板跟 `lifter.html` 是同一份程式，動的是主模擬這座 Lifter 和裡面的 FOUP：
+
+- **AUTO OPERATION 的 START／STOP**：STOP 停在當下的位置，按 START 接著做；停止中天車還是可以放貨到 C1，等 START 後再送
+- **手動**：STOP → MAIN MENU 切 MANUAL MODE → 左下角 EN-SW 打開 → MANUAL OPERATION 按 OPERATION SW。CAGE UP／DOWN 要按住；手動把叉子伸到輸送帶要先按 CV IL Free
+- **回自動**：叉子上不能有 FOUP、門全關、車廂停在樓層 → AUTO MODE → START，依 FOUP 現在的位置接著送
+- **EMO**：點 3D 的紅色按鈕（再點一次復歸），再到 ERROR DISPLAY 按 ERROR RESET
+- 模擬暫停時機構不會動；離開人員視角面板會收起來，Lifter 保持當時的模式（卡片會顯示）
 不能穿過機台和 NTB（會沿著邊緣滑過去），也走不出地板。進入時會顯示白色天花板和燈具（俯瞰時隱藏）；A 區（有微影 LITHO 機台）是黃光區：燈具是黃光、天花板偏黃，區內再加六盞黃色燈光，機台和地面會染上黃光。點到天車會回到俯瞰並跟隨那台車。
 
 ## E84 照現場文件修正
