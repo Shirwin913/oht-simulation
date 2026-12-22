@@ -49,7 +49,7 @@ function makeLifterStation() {
   };
   const out = mk(G.TC_X, 'C1', 'out'), inn = mk(G.TA_X, 'B1', 'in');
   const lb = makeLabel(`${owner.name} 跨樓層 Lifter（6F ⇄ 8F）`, { scale: 1.2 }); lb.position.set(X0 - S * G.PZ, LIFTER_CEIL + 1.0, LFT.z0); scene.add(lb); labels.push(lb);
-  Object.assign(window.LIFTER, { approach: lifterApproach, active: () => walkOn,                // 操作箱面板（lifter_hmi.js）：怎麼走到操作箱前、什麼時候要收起來
+  Object.assign(window.LIFTER, { approach: lifterApproach, tether: lifterTether, viewRight: lifterViewRight, active: () => walkOn, onFoot: () => walkOn && camera.position.y < 3, tooFar: () => !!WALK.tether && Math.hypot(camera.position.x - WALK.tether.x, camera.position.z - WALK.tether.z) > LFT_CABLE,                // 操作箱面板（lifter_hmi.js）：怎麼走到操作箱前、什麼時候要收起來
     note: () => paused ? '模擬暫停中：機構不會動，按上方「暫停」鈕繼續' : '' });
   lifters.push({ owner, api, root, out, in: inn, f: null, mode: null, outT: 25, inT: 45, sent: 0, recv: 0 });
 }
@@ -168,6 +168,18 @@ function lifterApproach() {
   walkFly(p0, yaw0, pitch0, new THREE.Vector3(c.x + n.x * LFT_STAND, WALK.eye, c.z + n.z * LFT_STAND), Math.atan2(n.x, n.z), Math.atan2(c.y - WALK.eye, LFT_STAND));
 }
 
+// 畫面沒被右側面板蓋住的部分佔幾成寬（手持操作箱擺在這個範圍裡）
+function lifterViewRight() {
+  const r = renderer.domElement.getBoundingClientRect(), p = document.getElementById('panel'), b = p && p.getBoundingClientRect();
+  return b && b.width && b.left > r.left + r.width * 0.4 ? Math.min(1, (b.left - r.left) / r.width) : 1;
+}
+// 手持操作箱時：電纜接在掛架下面的接線盒，人最多走到離它 LFT_CABLE 公尺（walk.js 的 walkStep 會擋）
+const LFT_CABLE = 5;
+function lifterTether(on) {
+  const L = lifters[0], o = window.LIFTER.opScreen(L.api.geo.F0), c = new THREE.Vector3(o.x, o.y, o.z).applyMatrix4(L.root.matrixWorld);
+  WALK.tether = on ? { x: c.x, z: c.z, r: LFT_CABLE } : null;
+}
+
 // ================== 「系統功能」的 Lifter 卡片 ==================
 function lifterMsg(t) { const el = document.getElementById('lftMessage'); if (el) el.textContent = t || ''; }
 function lifterPortText(p) {
@@ -194,6 +206,7 @@ function updateLifterUI() {
   const $l = id => document.getElementById(id);
   $l('lftView').onclick = () => { const L = lifters[0]; if (!L) return; setFollow(null); if (walkOn) exitWalk(); orbitFly(new THREE.Vector3(L.owner.x + 16, 13, L.owner.z - 18), new THREE.Vector3(L.owner.x - 2, 5, L.owner.z - 4)); };
   $l('lftBox').onclick = () => { const P = window.LIFTER; if (P && P.openBox && lifters.length) P.openBox(6); else lifterMsg('操作箱面板沒有載入（需要網路載入 CSS3DRenderer）'); };
+  $l('lftTake').onclick = () => { const P = window.LIFTER; if (P && P.takeBox && lifters.length) { if (!P.held) P.takeBox(); } else lifterMsg('操作箱面板沒有載入（需要網路載入 CSS3DRenderer）'); };
   $l('lftDetail').onclick = () => window.open('lifter.html', '_blank');
   $l('lftOut').onclick = () => { const L = lifters[0]; if (L) lifterMsg(lifterRequestOut(L)); };
   $l('lftIn').onclick = () => {

@@ -61,6 +61,8 @@
 #lhmi .hlp{color:#8a96a3;font-size:12px;line-height:1.45}
 #lhMode{position:absolute;left:50%;top:52px;transform:translateX(-50%);background:#4a3a12;color:#f5c66a;border:1px solid #8a6a20;border-radius:6px;padding:4px 12px;font-size:13px;display:none}
 #lhmi.emb{position:fixed;right:auto;left:12px;bottom:46px;width:min(470px,calc(100% - 360px));min-width:300px;z-index:20}
+#lhmi.emb.hand{bottom:auto;top:98px;width:300px;min-width:0}
+#lhmi.emb.hand .hlp{display:none}
 #lhmi.emb button.on{background:#2f5d8a;border-color:#4b87c2}
 #lhmi.emb .bt .ft[data-f]{display:none}
 #lhCss.emb{overflow:hidden}
@@ -672,7 +674,7 @@
 
   // ---------- DOM ----------
   const box = document.createElement('div'); box.id = 'lhmi';
-  box.innerHTML = `<div class="bt"><b id="lhTitle"></b>${FL.map(x => `<button class="ft" data-f="${x}">${x}F</button>`).join('')}<button id="lhBack" class="ft">回到操作箱前</button><button class="x" id="lhX" title="離開操作箱">✕</button></div>
+  box.innerHTML = `<div class="bt"><b id="lhTitle"></b>${FL.map(x => `<button class="ft" data-f="${x}">${x}F</button>`).join('')}<button id="lhBack" class="ft">回到操作箱前</button>${L.take ? '<button id="lhTake" class="ft"></button><button id="lhNear" class="ft"></button>' : ''}<button class="x" id="lhX" title="離開操作箱">✕</button></div>
     <div class="bd"><div class="side"><div id="lhEmo" title="EMO（再按一次＝旋轉復歸）；3D 操作箱上的紅色按鈕也可以按"></div><span>EMO</span><span id="lhEmoS" style="color:#f08a7a;text-align:center"></span></div>
     <div class="side" style="width:64px"><button id="lhEn" style="width:60px;padding:6px 2px;font-size:12px;line-height:1.25">EN-SW<br>OFF</button><span style="color:#8a96a3;text-align:center">背面致能開關</span></div>
     <div style="flex:1"><div class="far" id="lhFar"></div><div class="msg" id="lhMsg"></div><div class="hlp" id="lhHelp"></div></div></div>`;
@@ -688,7 +690,13 @@
   const KS = 1000, cssCam = new THREE.PerspectiveCamera();
   scrObj.scale.setScalar(L.opScreen(6).w / 536 * KS); scrObj.visible = false; cssScene.add(scrObj);
   const scrPos = new THREE.Vector3();
-  function place() { const o = L.opScreen(H.f); scrPos.set(o.x + 0.003, o.y, o.z); scrObj.position.copy(scrPos).multiplyScalar(KS); }
+  const Q0 = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI / 2, 0));
+  let scrW = L.opScreen(6).w;
+  function place() {                                                // 主模擬的操作箱可以拿起來（L.scrAt）：位置、朝向、大小都跟著手
+    const o = L.scrAt ? L.scrAt() : L.opScreen(H.f); scrW = o.w; scrObj.quaternion.copy(o.q || Q0);
+    scrPos.set(0, 0, 0.003 * o.w / L.opScreen(H.f).w).applyQuaternion(scrObj.quaternion); scrPos.x += o.x; scrPos.y += o.y; scrPos.z += o.z;
+    scrObj.position.copy(scrPos).multiplyScalar(KS); scrObj.scale.setScalar(scrW / 536 * KS);
+  }
   function cssRender() {
     const c = L.camera; cssCam.fov = c.fov; cssCam.aspect = c.aspect; cssCam.near = c.near * KS; cssCam.far = c.far * KS; cssCam.updateProjectionMatrix();
     cssCam.position.copy(c.position).multiplyScalar(KS); cssCam.quaternion.copy(c.quaternion); cssCam.updateMatrixWorld();
@@ -702,7 +710,7 @@
     if (f && f !== H.f) { H.f = f; H.pg = 'opening'; H.pop = null; if (H.en) setEn(false); }
     H.open = true; box.style.display = 'block'; openBtn.classList.add('on'); place(); walkTo(); render(true);
   }
-  function hide() { H.open = false; box.style.display = 'none'; banner.style.display = 'none'; scrObj.visible = false; cssRender(); openBtn.classList.remove('on'); release(); L.canvas.style.cursor = ''; if (H.en) setEn(false); if (!L.embed) $('vAll').click(); }
+  function hide() { if (L.held) { L.putBack(true); if (L.tether) L.tether(false); handUi(); } H.open = false; box.style.display = 'none'; banner.style.display = 'none'; scrObj.visible = false; cssRender(); openBtn.classList.remove('on'); release(); L.canvas.style.cursor = ''; if (H.en) setEn(false); if (!L.embed) $('vAll').click(); }
   openBtn.onclick = () => H.open ? hide() : show();
   $('lhX').onclick = hide;
   $('lhBack').onclick = walkTo;
@@ -740,9 +748,9 @@
     const r = L.canvas.getBoundingClientRect();
     mp.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
     ray.setFromCamera(mp, L.camera);
-    const o = ray.ray.origin, d = ray.ray.direction; if (d.x >= 0) return null;
-    const t = (scrPos.x - o.x) / d.x, px = L.opScreen(H.f).w / SW;
-    const u = (scrPos.z - (o.z + d.z * t)) / px + SW / 2, v = (scrPos.y - (o.y + d.y * t)) / px + SHt / 2;
+    const qi = scrObj.quaternion.clone().invert(), o = ray.ray.origin.sub(scrPos).applyQuaternion(qi), d = ray.ray.direction.applyQuaternion(qi); if (d.z >= 0) return null;   // 換到螢幕自己的座標：+x 右、+y 上、+z 朝外
+    const t = -o.z / d.z, px = scrW / SW;
+    const u = (o.x + d.x * t) / px + SW / 2, v = -(o.y + d.y * t) / px + SHt / 2;
     if (u < 0 || v < 0 || u > SW || v > SHt) return null;
     const x = u - scr.clientLeft, y = v - scr.clientTop; let best = null, ba = 1e9;
     scr.querySelectorAll('[data-k]').forEach(el => {
@@ -757,23 +765,35 @@
     if (e.target !== L.canvas || e.button !== 0) return;
     const k = scrHit(e);
     if (k === null) {                                                   // 主模擬：點操作箱也在這裡先攔下來，不然會同時拖曳視角、點到後面的天車
-      if (L.embed && boxClick(e)) { e.stopPropagation(); e.preventDefault(); }
+      if (L.embed && boxClick(e)) { mine = true; e.stopPropagation(); e.preventDefault(); }
       return;
     }
-    e.stopPropagation(); e.preventDefault();
+    mine = !!L.embed; e.stopPropagation(); e.preventDefault();
     if (k) { press(k); render(true); }
   }, true);
-  L.canvas.addEventListener('pointermove', e => { if (!H.open) return; const k = scrHit(e); L.canvas.style.cursor = k ? 'pointer' : ''; });
-  window.addEventListener('pointerup', () => { if (H.press) { release(); render(true); } });
-  window.addEventListener('blur', release);
-  window.addEventListener('pointercancel', release);
+  L.canvas.addEventListener('pointermove', e => { if (!H.open || grab) return; const k = scrHit(e); L.canvas.style.cursor = k ? 'pointer' : ''; });
+  let grab = null, mine = false;                                    // grab：正抓著手上的操作箱拖；mine：這次按下是面板的，放開時也不要傳給後面（不然可能選到後面的天車）
+  window.addEventListener('pointermove', e => {
+    if (!grab) return;
+    if (!L.held) { grab = null; return; }
+    const dx = e.clientX - grab.x, dy = e.clientY - grab.y;
+    if (!grab.moved && Math.hypot(dx, dy) < 5) return;
+    const h = L.canvas.getBoundingClientRect().height; grab.moved = true;
+    L.holdDrag(true, dx / h, -dy / h); L.canvas.style.cursor = 'grabbing';
+  });
+  function drop(tap) { if (!grab) return; const g = grab; grab = null; if (!L.held) return; L.holdDrag(false); L.canvas.style.cursor = ''; if (tap && !g.moved) setNear(!L.holdNear); }
+  window.addEventListener('pointerup', e => {
+    if (H.press) { release(); render(true); }
+    drop(true); if (mine) { mine = false; e.stopPropagation(); }
+  }, true);
+  ['blur', 'pointercancel'].forEach(t => window.addEventListener(t, () => { release(); drop(false); mine = false; }));
   function fit() { cssR.setSize(window.innerWidth, window.innerHeight); }
   window.addEventListener('resize', fit); fit();
 
   // 3D 裡點操作箱：走到那一層的操作箱前；點紅色 EMO 就是按 EMO
   const ray = new THREE.Raycaster(), mp = new THREE.Vector2(); let down = null;
   function boxClick(e) {
-    if (L.embed && L.camera.position.x < L.opScreen(H.f).x) return false;   // 從井道後面看過去的不算
+    if (L.embed && !L.held && L.camera.position.x < L.opScreen(H.f).x) return false;   // 從井道後面看過去的不算
     const r = L.canvas.getBoundingClientRect();
     mp.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
     ray.setFromCamera(mp, L.pickCam || L.camera);
@@ -781,6 +801,9 @@
     const f = hit.object.userData.opBox, near = H.open && f === H.f && (!L.embed || scrObj.visible);
     if (hit.object.userData.emo && near) emo(f);
     else if (hit.object.userData.ensw && near) setEn(!H.en);
+    else if (L.held) { if (hit.object.userData.dock) { if (hit.distance > 1.6) return false; putBack(); } else grab = { x: e.clientX, y: e.clientY, moved: false }; }   // 手持：抓著外殼拖＝移動，點一下＝舉近／放低；點掛架＝掛回去
+    else if (L.take && near) take();                                    // 站在前面點外殼＝拿起來
+    else if (L.take && !L.active()) take();                             // 俯瞰視角點操作箱＝直接拿在手上
     else show(f);
     return true;
   }
@@ -791,15 +814,32 @@
       boxClick(e);
     });
   }
-  L.openBox = show; L.closeBox = hide;
+  // 拿起來／掛回去（只有主模擬的人員視角）
+  function handUi() {
+    if (!L.take) return; const h = L.held; box.classList.toggle('hand', h);
+    $('lhTake').textContent = h ? '掛回座上' : '✋ 拿起來'; $('lhTake').classList.toggle('on', h);
+    $('lhNear').style.display = h ? '' : 'none'; $('lhNear').textContent = L.holdNear ? '放低' : '舉近看'; $('lhBack').style.display = h ? 'none' : '';
+  }
+  function setNear(v) { L.holdNear = v; handUi(); }
+  let foot = false;                                                 // 手持時：上一張畫面是不是人員視角
+  function take() {
+    if (!H.open) { H.open = true; box.style.display = 'block'; openBtn.classList.add('on'); place(); }
+    if (L.active() && !scrObj.visible) { msg('離操作箱太遠：先走到操作箱前再拿'); walkTo(); return render(true); }
+    L.take(); foot = L.active(); L.tether(foot); msg('拿起操作箱：可以邊看邊操作'); handUi(); render(true);
+  }
+  function putBack() { release(); if (H.en) setEn(false); L.putBack(); if (L.tether) L.tether(false); msg('操作箱掛回座上'); handUi(); if (!L.active()) return hide(); walkTo(); render(true); }
+  if (L.take) { $('lhTake').onclick = () => L.held ? putBack() : take(); $('lhNear').onclick = () => setNear(!L.holdNear); handUi(); }
+  L.openBox = show; L.closeBox = hide; L.takeBox = take;
   L.info = () => ({ open: H.open, mode: H.mode, err: H.err.length ? H.err[0].code + ' ' + H.err[0].text : '' });   // 「系統功能」卡片顯示用
   // 每一幀畫完 3D 之後畫螢幕：離太遠或從背面看就不顯示（CSS3D 不會被別的東西擋住）
   L.post = () => {
-    if (H.open && L.active && !L.active()) hide();                    // 主模擬：離開人員視角就收起來
+    if (H.open && L.active && !L.active() && !L.held) hide();         // 主模擬：離開人員視角就收起來（拿在手上的話繼續拿著）
+    if (L.held && foot !== L.active()) { foot = !foot; L.tether(foot); if (foot && L.tooFar()) walkTo(); }   // 俯瞰 ⇄ 人員視角：站到地上時離操作箱太遠（電纜拉不到）就走到它前面
     if (!H.open) { if (scrObj.visible) { scrObj.visible = false; cssRender(); } return; }
+    if (L.scrAt) place();
     const cam = L.camera.position, d = cam.distanceTo(scrPos), front = cam.x > scrPos.x + 0.05;
-    scrObj.visible = d < (L.seeDist || 2.6) && front;
-    $('lhFar').textContent = scrObj.visible ? (L.note ? L.note() : '') : '離操作箱太遠，看不到螢幕：按「回到操作箱前」或在 3D 裡點操作箱';
+    scrObj.visible = !!L.held || d < (L.seeDist || 2.6) && front;
+    $('lhFar').textContent = scrObj.visible ? (L.note ? L.note() : '') || (L.held ? (L.active() ? '手持中：W/A/S/D 走動、拖曳畫面轉頭；' : '手持中（俯瞰）：照常轉視角、縮放；') + '抓著外殼可以隨意移動，點一下舉近／放低' : '') : '離操作箱太遠，看不到螢幕：按「回到操作箱前」或在 3D 裡點操作箱';
     cssRender();
   };
 

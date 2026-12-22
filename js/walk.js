@@ -19,7 +19,7 @@ const WALK_CELL = 0.1, WALK_Y0 = 0.12, WALK_Y1 = 1.9;
 function walkGrid() {
   const t0 = performance.now(), C = WALK_CELL, x0 = -FLOOR_W / 2, z0 = FLOOR_Z - FLOOR_D / 2, W = Math.ceil(FLOOR_W / C), D = Math.ceil(FLOOR_D / C);
   const cells = new Uint8Array(W * D);
-  const skip = new Set([walkCeil, ...vehicles.map(v => v.group), FB.far, ...FB.parts.map(p => p.im),
+  const skip = new Set([walkCeil, window.LIFTER && LIFTER.handObj, ...vehicles.map(v => v.group), FB.far, ...FB.parts.map(p => p.im),
     waferDetail.mesh, waferDetail.inMesh, waferDetail.details, waferDetail.solidHi].filter(Boolean));
   const M = new THREE.Matrix4(), IM = new THREE.Matrix4(), bb = new THREE.Box3(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), p = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
   const mark = () => { const i = Math.floor((p.x - x0) / C), j = Math.floor((p.z - z0) / C); if (i >= 0 && i < W && j >= 0 && j < D) cells[j * W + i] = 1; };
@@ -146,9 +146,11 @@ function walkAim() {
 function walkStep(dist, side) {                                            // 往前 dist、往右 side（公尺），撞到東西就沿著邊滑過去
   const fx = -Math.sin(WALK.yaw), fz = -Math.cos(WALK.yaw), rx = -fz, rz = fx;
   const mx = fx * dist + rx * side, mz = fz * dist + rz * side, p = camera.position;
-  if (!walkBlocked(p.x + mx, p.z + mz)) { p.x += mx; p.z += mz; }
-  else if (!walkBlocked(p.x + mx, p.z)) p.x += mx;
-  else if (!walkBlocked(p.x, p.z + mz)) p.z += mz;
+  const T = WALK.tether, far = (x, z) => { if (!T) return false; const d = Math.hypot(x - T.x, z - T.z); return d > T.r && d > Math.hypot(p.x - T.x, p.z - T.z); };   // 手上拿著有線的東西（Lifter 操作箱）：電纜拉到底就走不出去，往回走可以
+  const no = (x, z) => far(x, z) || walkBlocked(x, z);
+  if (!no(p.x + mx, p.z + mz)) { p.x += mx; p.z += mz; }
+  else if (!no(p.x + mx, p.z)) p.x += mx;
+  else if (!no(p.x, p.z + mz)) p.z += mz;
 }
 // 俯瞰模式的鏡頭慢慢移到 cam（位置）、看向 target；滑鼠一按（自己轉視角）就停
 let orbitAnim = null;

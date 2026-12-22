@@ -123,6 +123,7 @@ function loop(now) {
     }
     controls.update();
   }
+  if (window.LIFTER && LIFTER.pre) LIFTER.pre(dt);                       // 拿在手上的 Lifter 操作箱跟著鏡頭（要在鏡頭動完之後）
   renderer.render(scene, camera);
   if (window.LIFTER && LIFTER.post) LIFTER.post();                      // Lifter 操作箱的觸控螢幕（CSS3D，疊在 3D 畫面上）
   uiT += dt; if (uiT > 0.25) { uiT = 0; updateUI(); }
