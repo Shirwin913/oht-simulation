@@ -272,6 +272,7 @@ const E84_STEPS = { drop: ['HO_AVBL ON → CS_0＋VALID', '等 L_REQ（機台：
 function e84Text(v) {
   if (v.state === 'e84end') return (v.op === 'pick' ? '取｜' : '放｜') + 'E84：BUSY 關 → COMPT（完成）';
   const port = v.op === 'pick' ? v.job.from : v.job.to;
+  if (v.op === 'drop' && lifterPortBusy(port)) return `放｜${port.name} 上還有貨，等輸送帶空出來`;
   if (!hoAvbl(port)) return `${v.op === 'pick' ? '取' : '放'}｜E84：HO_AVBL OFF（${port.owner.down ? '機台異常' : '光閘被擋'}），等待中 ${Math.ceil(E84_TIMEOUT - v.e84Wait)}s 後逾時`;
   const st = E84_STEPS[v.op], i = Math.min(st.length - 1, Math.floor(v.timer / E84_TIME * st.length));
   return `${v.op === 'pick' ? '取' : '放'}｜E84：${st[i]}`;
@@ -305,6 +306,8 @@ function stepTransfer(v, dt) {
   }
   switch (v.state) {
     case 'e84': {
+      if (v.op === 'drop' && lifterPortBusy(port)) { if (port.e84 === v) port.e84 = null; v.timer = 0; break; }   // Lifter 的 C1 上還有貨（塞車）：在上面等，不開始交握
+      if (!port.e84) port.e84 = v;
       // 天車 → 機台：CS_0、VALID；機台 → 天車：L_REQ（可以放）或 U_REQ（可以取）；天車：TR_REQ；機台：READY
       if (!hoAvbl(port)) {                                            // 機台的 HO_AVBL 是 OFF（機台異常、光閘被擋）：等到逾時就放棄
         v.e84Wait += dt;

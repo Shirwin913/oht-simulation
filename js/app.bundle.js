@@ -1577,7 +1577,7 @@ const LIFTER_K = 0.56;                                   // 跟 js/lifter_models
 const LIFTER_CEIL = 10.5;
 window.LIFTER_EMBED = { root: new THREE.Group(), floor: 6, upper: 8, K: LIFTER_K, railY: H, ceilY: LIFTER_CEIL, canvas: renderer.domElement, camera };
 const lifters = [];
-const LFT = { z0: 2, outEvery: 80, inEvery: 95, auto: true };   // z0：井道中心的世界 z；平均每隔幾秒叫貨上樓／送貨下來；auto：自動叫貨（「系統功能」可關）
+const LFT = { z0: 2, outEvery: 80, inEvery: 95, auto: true, jam: false, upEvery: 60 };   // z0：井道中心的世界 z；平均每隔幾秒叫貨上樓／送貨下來；auto：自動叫貨（「系統功能」可關）；jam：塞車情境，上層每 upEvery 秒才接走一個
 const lftHide = new THREE.Matrix4(); lftHide.elements.fill(0);   // elements[15]=0：FOUP 不畫（foup.js 當成隱藏）
 
 function makeLifterStation() {
@@ -1618,7 +1618,7 @@ function makeLifterStation() {
   const lb = makeLabel(`${owner.name} 跨樓層 Lifter（6F ⇄ 8F）`, { scale: 1.2 }); lb.position.set(X0 - S * G.PZ, LIFTER_CEIL + 1.0, LFT.z0); scene.add(lb); labels.push(lb);
   Object.assign(window.LIFTER, { approach: lifterApproach, tether: lifterTether, viewRight: lifterViewRight, active: () => walkOn, onFoot: () => walkOn && camera.position.y < 3, tooFar: () => !!WALK.tether && Math.hypot(camera.position.x - WALK.tether.x, camera.position.z - WALK.tether.z) > LFT_CABLE,                // 操作箱面板（lifter_hmi.js）：怎麼走到操作箱前、什麼時候要收起來
     note: () => paused ? '模擬暫停中：機構不會動，按上方「暫停」鈕繼續' : '' });
-  lifters.push({ owner, api, root, out, in: inn, f: null, mode: null, outT: 25, inT: 45, sent: 0, recv: 0 });
+  lifters.push({ owner, api, root, out, in: inn, f: null, mode: null, outT: 25, inT: 45, jamT: 0, upT: 0, sent: 0, recv: 0 });
 }
 
 // 井道外板：預設實心（實際設備不是透明的），「設定」裡可以切成透明網板看裡面的車廂
@@ -1641,13 +1641,16 @@ function lifterLod(dt) {
 // 主模擬的 FOUP 跟著 Lifter 裡的位置走
 const _lv = new THREE.Vector3(), _lm = new THREE.Matrix4(), _lq = new THREE.Quaternion(), _le = new THREE.Euler(), _ls = new THREE.Vector3(1, 1, 1);
 function lifterSyncFoup(L) {
+  for (const t of L.api.queue()) lifterPlace(L, t.key, _lv.set(t.x, L.api.queueY, t.z), t.r);     // 輸送帶上排隊的
   const at = L.api.foup(); if (!at || !L.f) return;
   if (at.hidden) { if (!L.fHidden) { L.fHidden = true; L.f.lodFar = true; setFoupMatrix(L.f, lftHide); nearSlot(L.f, false); } return; }   // 在車廂裡、車廂在天花板上面
   L.fHidden = false;
-  _lv.copy(at.p).applyMatrix4(L.root.matrixWorld);
-  L.f.rot = Math.PI / 2 + at.r;
-  _lm.compose(_lv, _lq.setFromEuler(_le.set(0, L.f.rot, 0)), _ls);
-  setFoupMatrix(L.f, _lm);
+  lifterPlace(L, L.f, _lv.copy(at.p), at.r);
+}
+function lifterPlace(L, f, p, r) {                                        // p：Lifter 區域座標
+  p.applyMatrix4(L.root.matrixWorld); f.rot = Math.PI / 2 + r;
+  _lm.compose(p, _lq.setFromEuler(_le.set(0, f.rot, 0)), _ls);
+  setFoupMatrix(f, _lm);
 }
 // FOUP 離開這層（上層的天車取走）：從畫面上拿掉，位置還給 FOUP 池
 function lifterRemoveFoup(f) {
@@ -1668,11 +1671,29 @@ function lifterReceived(port, f) {
   f.state = 'lifterOut'; delete f.outputKind; f.storageWaitingSince = null;
   log(`🛗 ${f.id} 放上 ${port.name}，等 Lifter 送上 8F`);
 }
+// C1 還不能放貨：上面有貨，或上一個還沒完全離開 C1 那一節（天車停在上面等，simulation.js）
+const lifterPortBusy = p => p.lifterDir === 'out' && lifters.length > 0 && (!!p.foup || !lifters[0].api.portClear());
+// 6F 平台 9 個位置（C1、TRC、TR1、TRB、B1-1、A1、TRA、LD、B1）現在放了幾個
+const lifterOnDeck = L => L.api.queue().length + (L.out.foup ? 1 : 0) + (L.in.foup ? 1 : 0) + (L.f && L.api.state().foup === 'cv' ? 1 : 0);
+const lifterComing = p => jobs.filter(j => j.to === p && j.foup.job === j).length;   // 正要送來這個 Port、還沒放下的有幾個
+// 塞車情境：同時派好幾台天車把貨送來；平台滿了以後還會多兩台吊著貨在支線上等
+function lifterJam(L, dt) {
+  if (!L.in.foup) L.inT = 0;                                              // B1 空著：先放一個下來（之後沒有車來取，一直佔著）
+  L.jamT -= dt; if (L.jamT > 0) return; L.jamT = 4;
+  const free = 7 - L.api.queue().length - (L.out.foup ? 1 : 0), coming = lifterComing(L.out);
+  if (coming < Math.min(4, free + 2)) lifterRequestOut(L, true);
+}
+function lifterSetJam(on) {
+  LFT.jam = on; const L = lifters[0]; if (!L) return;
+  L.jamT = 0; L.upT = 0;
+  if (!on) { L.outT = LFT.outEvery; L.inT = LFT.inEvery; }
+  log(on ? '🛗 Lifter 塞車情境：開（搬送指令大量湧入，上層來不及接貨）' : '🛗 Lifter 塞車情境：關，開始消化平台上的貨');
+}
 // 叫一個儲格裡的 FOUP 送上樓：從離 C1 最近的幾格裡挑一個，派天車送過來
-function lifterRequestOut(L) {
+function lifterRequestOut(L, many) {                                       // many：塞車情境，C1 有貨也照樣派
   const p = L.out;
   if (L.owner.down) return 'Lifter 停機中';
-  if (p.foup || p.reserved || p.e84 || jobs.some(j => j.to === p)) return `${p.name} 已經有貨或天車正在送貨過來`;
+  if (!many && (p.foup || p.reserved || p.e84 || jobs.some(j => j.to === p))) return `${p.name} 已經有貨或天車正在送貨過來`;
   if (!usable(p)) return `${p.name} 目前不能用`;
   const cand = ports.filter(q => q.owner.type === 'stb' && q.foup && !q.foup.empty && !q.foup.job && !q.foup.unreported && !q.reserved
     && (q.foup.state === 'buffered' || q.foup.state === 'ready') && usable(q)).map(q => [routeDist(q, p), q]).filter(x => x[0] < Infinity).sort((a, b) => a[0] - b[0]).slice(0, 8);
@@ -1688,18 +1709,28 @@ function lifterTick(dt) {
   for (const L of lifters) {
     const P1 = L.out, P2 = L.in;
     if (!L.owner.down) {
-      if (LFT.auto) { L.outT -= dt; L.inT -= dt; }
-      if (LFT.auto && L.outT <= 0) { L.outT = LFT.outEvery * (0.6 + 0.8 * rndD()); lifterRequestOut(L); }
-      if (L.forceIn) { L.inT = 0; }
       const rdy = L.api.ready();                                                      // 操作箱按了 STOP、切手動或異常中：不開始新的一趟
-      if (rdy && !L.mode && P1.foup && P1.foup.state === 'lifterOut' && !P1.e84) {           // C1 上有貨、天車已離開：送上 8F
-        const f = P1.foup; P1.foup = null; f.port = null; f.state = 'lifterCv';
-        L.f = f; L.mode = 'out';
+      if (LFT.jam) { if (rdy) lifterJam(L, dt); }
+      else if (LFT.auto) {
+        L.outT -= dt; L.inT -= dt;
+        if (L.outT <= 0) { L.outT = LFT.outEvery * (0.6 + 0.8 * rndD()); lifterRequestOut(L); }
+      }
+      if (L.forceIn) { L.inT = 0; }
+      if (P2.foup && P2.foup.state === 'lifterWait' && !LFT.jam) P2.foup.state = 'ready';           // 塞車解除：B1 的貨可以派車了
+      P1.reserved = lifterComing(P1) > 0;                                         // 好幾台車要送 C1 時，前一台放完還是保持預約
+      L.upT -= dt; L.api.upHold(LFT.jam && L.upT > 0);
+      const wantIn = L.inT <= 0 && !P2.foup && !P2.reserved && !P2.e84;
+      L.api.gate(wantIn);
+      if (rdy && P1.foup && P1.foup.state === 'lifterOut' && !P1.e84 && L.api.portClear()) {       // C1 上有貨、天車已離開：交給輸送帶，往前排隊
+        const f = P1.foup; P1.foup = null; f.port = null; f.state = 'lifterCv'; L.api.feed(f);
+      }
+      if (rdy && !L.mode && L.api.head()) {                                                         // 排到 Lifter 門口：送上 8F
+        L.f = L.api.head(); L.mode = 'out';
         L.api.start('out', fl => {                                                    // 車廂升進天花板：送上 8F 了（操作箱手動操作可能送到別的樓層）
           log(`🛗 ${L.f.id} 已送到 ${fl}F，離開本層`);
-          lifterRemoveFoup(L.f); L.f = null; L.mode = null; L.api.clear(); L.sent++;
+          lifterRemoveFoup(L.f); L.f = null; L.mode = null; L.api.clear(); L.sent++; L.upT = LFT.upEvery;
         });
-      } else if (rdy && !L.mode && L.inT <= 0 && !P2.foup && !P2.reserved && !P2.e84 && !(P1.foup && P1.foup.state === 'lifterOut')) {   // 從 8F 送一個下來
+      } else if (rdy && !L.mode && wantIn && L.api.runClear()) {   // 從 8F 送一個下來
         const f = lifterNewFoup();
         L.inT = LFT.inEvery * (0.6 + 0.8 * rndD()); L.forceIn = false;
         if (f) {
@@ -1708,8 +1739,8 @@ function lifterTick(dt) {
           L.api.start('in', fl => {
             const g = L.f; L.f = null; L.mode = null; L.api.clear();
             if (fl !== L.api.geo.F0) { P2.reserved = false; log(`🛗 ${g.id} 改送到 ${fl}F，沒有下來`); lifterRemoveFoup(g); return; }   // 操作箱手動操作把它放到別的樓層
-            placeFoupAt(g, P2); P2.foup = g; g.port = P2; g.state = 'ready'; g.job = null; P2.reserved = false; L.recv++;
-            log(`🛗 ${g.id} 到 ${P2.name}，等派車`);
+            placeFoupAt(g, P2); P2.foup = g; g.port = P2; g.state = LFT.jam ? 'lifterWait' : 'ready'; g.job = null; P2.reserved = false; L.recv++;
+            log(`🛗 ${g.id} 到 ${P2.name}，${LFT.jam ? '沒有天車來取（塞車中）' : '等派車'}`);
           });
         }
       }
@@ -1751,7 +1782,7 @@ function lifterTether(on) {
 function lifterMsg(t) { const el = document.getElementById('lftMessage'); if (el) el.textContent = t || ''; }
 function lifterPortText(p) {
   const f = p.foup;
-  if (f) return `${f.id}${f.state === 'lifterOut' ? (p.e84 ? ' · 天車放貨中' : ' · 等 Lifter 送上 8F') : f.job ? ' · 天車來取中' : ' · 等派車取走'}`;
+  if (f) return `${f.id}${f.state === 'lifterOut' ? (p.e84 ? ' · 天車放貨中' : ' · 等 Lifter 送上 8F') : f.state === 'lifterWait' ? ' · 沒有天車來取（塞車中）' : f.job ? ' · 天車來取中' : ' · 等派車取走'}`;
   if (p.e84) return 'E84 交握中';
   if (p.reserved || jobs.some(j => j.to === p)) return '天車送貨過來中／已預約';
   return '空閒';
@@ -1764,10 +1795,12 @@ function updateLifterUI() {
   const P = window.LIFTER, pi = P && P.info ? P.info() : null, md = L.api.mode();
   const held = pi && pi.err ? `<b style="color:#f87171">異常 ${pi.err}</b>` : md === 'manual' || pi && pi.mode === 'manual' ? '<b style="color:#fbbf24">操作箱手動操作中（自動搬送暫停）</b>' : md === 'stop' ? '<b style="color:#fbbf24">操作箱已按 STOP（自動搬送暫停）</b>' : '';
   const act = held ? held + (L.f ? `，${L.f.id} 還在 Lifter 裡` : '') : L.owner.down ? '停機中' : L.mode === 'out' ? `把 ${L.f ? L.f.id : 'FOUP'} 送上 8F` : L.mode === 'in' ? `把 ${L.f ? L.f.id : 'FOUP'} 從 8F 送下來` : '待命';
+  const n = lifterOnDeck(L), wait = vehicles.filter(v => v.state === 'e84' && v.op === 'drop' && v.job && v.job.to === L.out && lifterPortBusy(L.out)).length;
   el.innerHTML = `<div><b>狀態</b>：${act} · 車廂${cage}</div>`
     + `<div><b>${L.out.name}（送上樓）</b>：${lifterPortText(L.out)}</div>`
     + `<div><b>${L.in.name}（從樓上下來）</b>：${lifterPortText(L.in)}</div>`
-    + `<div class="mut">累計送上 8F ${L.sent} 個／從 8F 收到 ${L.recv} 個${LFT.auto ? ` · 下次自動：送上約 ${Math.max(0, L.outT).toFixed(0)} 秒、下來約 ${Math.max(0, L.inT).toFixed(0)} 秒後` : ' · 自動叫貨已關閉'}</div>`;
+    + `<div><b>6F 平台</b>：${n >= 9 ? '<b style="color:#f87171">滿了 9／9</b>' : `${n}／9 個位置有貨`}${wait ? ' · 天車吊著貨在 C1 上方等' : ''}</div>`
+    + `<div class="mut">累計送上 8F ${L.sent} 個／從 8F 收到 ${L.recv} 個${LFT.jam ? ' · 塞車情境中' : LFT.auto ? ` · 下次自動：送上約 ${Math.max(0, L.outT).toFixed(0)} 秒、下來約 ${Math.max(0, L.inT).toFixed(0)} 秒後` : ' · 自動叫貨已關閉'}</div>`;
 }
 {
   const $l = id => document.getElementById(id);
@@ -1780,9 +1813,11 @@ function updateLifterUI() {
     const L = lifters[0]; if (!L) return;
     if (L.owner.down) return lifterMsg('Lifter 停機中');
     if (!L.api.ready()) { L.forceIn = true; return lifterMsg('Lifter 不在自動運轉中：到操作箱切回 AUTO MODE 按 START 後就會送下來'); }
-    if (L.in.foup || L.in.reserved) return lifterMsg(`${L.in.name} 上還有貨，等天車取走再送下來`);
+    if (L.in.foup || L.in.reserved) return lifterMsg(`${L.in.name} 上還有貨，${LFT.jam ? '塞車情境中不會有車來取，先把塞車關掉' : '等天車取走再送下來'}`);
     L.forceIn = true; lifterMsg(L.mode ? '排隊中：目前這一趟做完就從 8F 送一個下來' : '8F 送一個 FOUP 下來中');
   };
+  $l('lftJam').onchange = e => { lifterSetJam(e.target.checked); lifterMsg(LFT.jam ? '塞車開始：大約幾分鐘（模擬時間）平台會塞滿，可以把速度調快' : '塞車解除：平台上的貨會慢慢消化完'); };
+  $l('lftUpEvery').oninput = e => { LFT.upEvery = +e.target.value; $l('lftUpEveryVal').textContent = LFT.upEvery + ' 秒'; const L = lifters[0]; if (L) L.upT = Math.min(L.upT, LFT.upEvery); };
   $l('lftAuto').onchange = e => { LFT.auto = e.target.checked; log(LFT.auto ? '🛗 Lifter 自動叫貨：開' : '🛗 Lifter 自動叫貨：關'); };
   [['lftOutEvery', 'outEvery'], ['lftInEvery', 'inEvery']].forEach(([id, k]) => {
     $l(id).oninput = e => {
@@ -2550,7 +2585,7 @@ function updateLifterUI() {
       BT(3.8, (s, p) => route(s, F0, [[TC_X, PZ], [TC_X, TB_Z], { rot: ['C'], to: 0 }, [TA_X, TB_Z]], p)),
       BT(3.6, (s, p) => route(s, F0, [[TA_X, TB_Z], { rot: ['B', 'A'], to: RZ }, [TA_X, 0]], p)),
       BT(2.2, (s, p) => route(s, F0, [[TA_X, 0], { rot: ['A'], to: 0 }, [HAND_X, 0]], p), ['Load req']),
-      cageTo(F0, ['Load req']), door(F0, 1, IL_L),                      // ← OUT_MECH：FOUP 已經在 LD 上，從這裡開始是車廂的動作
+      Object.assign(cageTo(F0, ['Load req']), { up: true }), door(F0, 1, IL_L),                      // ← OUT_MECH：FOUP 已經在 LD 上，從這裡開始是車廂的動作
       ST(2, (s, p) => { s.fy = p; }, IL_L),
       ST(1.3, (s, p) => { s.foup = { m: 'fork' }; s.fz = p; }, IL_L),
       ST(2, (s, p) => { s.fy = 1 - p; }, IL_H.concat('Access')),
@@ -2564,10 +2599,49 @@ function updateLifterUI() {
       ST(2, (s, p) => { s.fy = p; }, IL_U),
       ST(1.3, (s, p) => { s.fz = 1 - p; }, IL_U),
       ST(2.4, (s, p) => { s.foup = { m: 'cv', f: F0, x: HAND_X, z: 0 }; s.fy = p < .5 ? 1 - p * 2 : 0; const c = p < .5 ? 1 : 1 - (p - .5) * 2; s.cd = c; s.fd[F0] = c; }, IL_C),
-      reset(F0),                                                        // ← IN_BELT
+      BT(0.6, (s, p) => ['A', 'B'].forEach(k => { s.rot[F0 + k] = lerp(s.rot[F0 + k], 0, p); })),   // ← IN_BELT（TRC 不用動，可能有貨在上面排隊）
       BT(3.4, (s, p) => route(s, F0, [[HAND_X, 0], [TA_X, 0], { rot: ['A', 'B'], to: RZ }, [TA_X, TB_Z]], p)),
       BT(2, (s, p) => route(s, F0, [[TA_X, TB_Z], [TA_X, PZ]], p)),
     ];
+    // ---- 送上樓的 FOUP 在輸送帶上排隊：C1 → TRC → TR1 → TRB → B1-1 → A1 → TRA，一個位置一個，前面空了才往前 ----
+    //   排到 TRA 的由 tripOut 接手（從 BELT_LD 那一步開始）送上 LD，LD 上永遠是「目前這一趟」的 FOUP（操作箱手動操作也是動它）。
+    //   TRB～TRA 上下樓共用，有貨要下來時（gate）先不讓後面的進 TRB，等前面的走完才放下來，不然兩邊會互相卡死
+    const BELT_LD = 3, LV = 0.7, RT = 0.9;                              // tripOut 的第幾步是 TRA → LD；輸送帶速度（m/s）、轉向機轉 90° 幾秒
+    const SLOT = [[TC_X, PZ], [TC_X, TB_Z], [(TA_X + TC_X) / 2, TB_Z], [TA_X, TB_Z], [TA_X, A1E - SEC_L / 2], [TA_X, A0 + SEC_L / 2], [TA_X, 0]];
+    const R_IN = { 1: ['C', RZ], 3: ['B', 0], 6: ['A', RZ] }, R_OUT = { 1: ['C', 0], 3: ['B', RZ] };   // 轉向機接貨、送出時的角度
+    const line = [], ROT = { A: 0, B: 0, C: RZ };                       // line：{ key, slot, to（-1＝停著）, p, x, z, r }，最前面的排第一個
+    let gate = false, upHold = false;
+    const ldBound = () => !!done && kind === 'out' && (!!cur && !!cur.belt || s.foup.m === 'cv' && s.foup.x > HAND_X + 0.01);   // 目前這一趟還在 TRA → LD 的路上
+    const rotOwn = () => !done ? '' : kind === 'in' ? 'AB' : ldBound() ? 'A' : '';                     // 目前這一趟正在用哪幾台轉向機
+    const slotFull = i => line.some(t => t.slot === i || t.to === i) || (i === 6 && ldBound());
+    const rotAt = q => !q || Math.abs(ROT[q[0]] - q[1]) < 1e-3;
+    function syncRot(own) { for (const k in ROT) if (own.includes(k)) ROT[k] = s.rot[F0 + k]; else { s.rot[F0 + k] = ROT[k]; if (snap) snap.rot[F0 + k] = ROT[k]; } }
+    function lineTick(dt) {
+      const own = rotOwn(), moved = new Set();
+      const belt = (id, d) => { if (moved.has(id)) return; moved.add(id); cvAng[id] = (cvAng[id] || 0) + d; setTrack(id, cvAng[id]); };
+      for (const t of line) {
+        if (t.to < 0) {
+          const n = t.slot + 1; if (n > 6 || slotFull(n)) continue;
+          if (n === 3 && (gate || (done && kind === 'in'))) continue;
+          if (n === 6 && own.includes('A')) continue;
+          if (!rotAt(R_OUT[t.slot]) || !rotAt(R_IN[n])) continue;
+          t.to = n; t.p = 0;
+        }
+        const a = SLOT[t.slot], b = SLOT[t.to], x0 = t.x, z0 = t.z;
+        t.p = clamp(t.p + dt * LV / Math.hypot(b[0] - a[0], b[1] - a[1]));
+        t.x = lerp(a[0], b[0], t.p); t.z = lerp(a[1], b[1], t.p);
+        RUNS.forEach(r => { const al = r.axis === 'x' ? t.x : t.z, cr = r.axis === 'x' ? t.z : t.x;
+          if (r.f === F0 && Math.abs(cr - r.cross) < 0.3 && al > r.lo - 0.25 && al < r.hi + 0.25) belt(r.id, r.axis === 'x' ? t.x - x0 : t.z - z0); });
+        ['A', 'B', 'C'].forEach(k => { const u = TRANS[F0][k]; if (Math.hypot(t.x - u.x, t.z - u.z) < TS / 2 + 0.2) belt(u.id, (t.x - x0) * Math.cos(ROT[k]) - (t.z - z0) * Math.sin(ROT[k])); });
+        if (t.p >= 1) { t.slot = t.to; t.to = -1; }
+      }
+      [[1, 'C'], [3, 'B'], [6, 'A']].forEach(([i, k]) => {               // 轉向機：上面有貨就轉到送出的方向，空的就轉回接貨的方向
+        if (own.includes(k) || line.some(t => t.to >= 0 && (t.slot === i || t.to === i))) return;
+        const on = line.find(t => t.slot === i), to = on ? R_OUT[i] : R_IN[i]; if (!to) return;
+        const m = dt * Math.PI / 2 / RT, d = Math.max(-m, Math.min(m, to[1] - ROT[k])); ROT[k] += d; if (on) on.r += d;
+      });
+      syncRot(own);
+    }
     let pio = '', run = true, man = null, kind = '', step = 0, cyc = 0, lastCyc = 0;   // run：自動運轉中（操作箱的 START／STOP）；man：操作箱手動操作的狀態（取代 s 顯示）
     const shown = () => man || s;
     const finish = f => { cur = null; q = []; lastCyc = cyc; const d = done; done = null; s.foup = f === F0 ? s.foup : { m: 'none' }; if (d) d(f); };   // f：FOUP 最後在哪一層
@@ -2628,11 +2702,18 @@ function updateLifterUI() {
       // kind 'out'：FOUP 在 F0 的 C1，送上樓；'in'：從樓上帶一個 FOUP 下來送到 F0 的 B1。走完呼叫 cb（FOUP 最後在哪一層）
       start(kd, cb) {
         kind = kd; step = 0; cyc = 0;
-        if (kind === 'out') { s.foup = { m: 'cv', f: F0, x: TC_X, z: PZ }; s.fr = FOUP_R; q = tripOut(); }
+        if (kind === 'out') { const t = line.shift(); s.foup = { m: 'cv', f: F0, x: TA_X, z: 0 }; s.fr = t.r; q = tripOut().slice(BELT_LD); step = BELT_LD; }   // 接手排在 TRA 上的那個
         else { s.foup = { m: 'none' }; q = tripIn(); }
         cur = null; done = cb;
       },
       clear() { s.foup = { m: 'none' }; },
+      // 輸送帶上排隊的 FOUP（送上樓）
+      feed(key) { line.push({ key, slot: 0, to: -1, p: 0, x: TC_X, z: PZ, r: FOUP_R }); },              // C1 上的 FOUP 交給輸送帶
+      portClear: () => !line.some(t => t.slot === 0),                       // C1 那一節空了
+      head: () => line.length && line[0].slot === 6 ? line[0].key : null,   // 排到 TRA、可以開始這一趟的
+      runClear: () => !line.some(t => t.slot >= 3 || t.to >= 3),            // 上下樓共用的那段（TRB～TRA）沒有貨
+      queue: () => line, queueY: base(F0) + CV_TOP,
+      gate(v) { gate = v; }, upHold(v) { upHold = v; },                     // gate：不讓後面的進 TRB；upHold：上層平台滿了，車廂先不取貨
       // 井道外板：true＝實心鋼板（實際設備的樣子），false＝透明網板（像 lifter.html，看得到裡面的車廂）
       shaftSolid(on) {
         const sp = []; scene.traverse(o => { if (o.isMesh && o.material.userData && o.material.userData.shaft) sp.push(o); });   // 合併之後的網格
@@ -2649,12 +2730,14 @@ function updateLifterUI() {
       foup: () => { const s = shown(); return s.foup.m === 'none' ? null : { p: foupPos, r: s.fr, hidden: s.foup.m === 'fork' ? foupPos.y + 0.2 > CUT : s.foup.f !== F0 }; },   // FOUP 一半以上進到天花板就不畫（主模擬的 FOUP 不能裁切）
       tick(dt) {
         if (run && !man) {
-          if (!cur && q.length) { cur = q.shift(); step++; snap = clone(s); el = 0; cur.dd = typeof cur.d === 'function' ? cur.d(snap) : cur.d; }
+          const own = rotOwn();
+          if (!cur && q.length && !(q[0].up && upHold)) { cur = q.shift(); step++; snap = clone(s); el = 0; cur.dd = typeof cur.d === 'function' ? cur.d(snap) : cur.d; }
           if (cur) {
             el += dt; cyc += dt; const p = clamp(el / cur.dd);
             s = clone(snap); cur.f(s, ease(p));
             if (p >= 1) { cur = null; if (!q.length && done) finish(kind === 'out' ? FU : F0); }
           }
+          syncRot(own); lineTick(dt);
         }
         apply(shown(), pio);
       },
@@ -4756,6 +4839,7 @@ const E84_STEPS = { drop: ['HO_AVBL ON → CS_0＋VALID', '等 L_REQ（機台：
 function e84Text(v) {
   if (v.state === 'e84end') return (v.op === 'pick' ? '取｜' : '放｜') + 'E84：BUSY 關 → COMPT（完成）';
   const port = v.op === 'pick' ? v.job.from : v.job.to;
+  if (v.op === 'drop' && lifterPortBusy(port)) return `放｜${port.name} 上還有貨，等輸送帶空出來`;
   if (!hoAvbl(port)) return `${v.op === 'pick' ? '取' : '放'}｜E84：HO_AVBL OFF（${port.owner.down ? '機台異常' : '光閘被擋'}），等待中 ${Math.ceil(E84_TIMEOUT - v.e84Wait)}s 後逾時`;
   const st = E84_STEPS[v.op], i = Math.min(st.length - 1, Math.floor(v.timer / E84_TIME * st.length));
   return `${v.op === 'pick' ? '取' : '放'}｜E84：${st[i]}`;
@@ -4789,6 +4873,8 @@ function stepTransfer(v, dt) {
   }
   switch (v.state) {
     case 'e84': {
+      if (v.op === 'drop' && lifterPortBusy(port)) { if (port.e84 === v) port.e84 = null; v.timer = 0; break; }   // Lifter 的 C1 上還有貨（塞車）：在上面等，不開始交握
+      if (!port.e84) port.e84 = v;
       // 天車 → 機台：CS_0、VALID；機台 → 天車：L_REQ（可以放）或 U_REQ（可以取）；天車：TR_REQ；機台：READY
       if (!hoAvbl(port)) {                                            // 機台的 HO_AVBL 是 OFF（機台異常、光閘被擋）：等到逾時就放棄
         v.e84Wait += dt;
@@ -10895,7 +10981,7 @@ function updateVisuals(t) {
     else if (p.reserved && !f) setLed(p.ledMat, C.blue, 1.2);
     else if (!f) setLed(p.ledMat, C.off, 0);
     else if (['docking','processing','undocking'].includes(f.state)) setLed(p.ledMat, C.green, 1.1);
-    else if (f.state === 'ready') setLed(p.ledMat, C.amber, 1.4 * pulse);
+    else if (f.state === 'ready' || f.state === 'lifterWait') setLed(p.ledMat, C.amber, 1.4 * pulse);
     else if (f.state === 'ntbOut') setLed(p.ledMat, C.amber, 1.4 * pulse);
     else if (f.state === 'lifterOut') setLed(p.ledMat, C.cyan, 1.1);                 // 放上 Lifter LD：等輸送段接走
     else if (f.state === 'buffered') setLed(p.ledMat, C.purple, 1.2);

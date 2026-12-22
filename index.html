@@ -92,6 +92,8 @@
       <div class="row"><label style="flex:auto;display:flex;align-items:center;gap:6px"><input type="checkbox" id="lftAuto" checked>自動叫貨（隨機間隔）</label></div>
       <div class="row"><label>送上 8F 平均</label><input type="range" id="lftOutEvery" min="20" max="300" step="10" value="80"><span class="val" id="lftOutEveryVal">80 秒</span></div>
       <div class="row"><label>從 8F 下來平均</label><input type="range" id="lftInEvery" min="20" max="300" step="10" value="95"><span class="val" id="lftInEveryVal">95 秒</span></div>
+      <div class="row"><label style="flex:auto;display:flex;align-items:center;gap:6px" title="搬送指令大量湧入、上層來不及接貨：6F 平台 9 個位置會慢慢塞滿，天車吊著貨在 C1 上方等。關掉就會開始消化"><input type="checkbox" id="lftJam">🚧 塞車情境（指令太多，平台塞滿）</label></div>
+      <div class="row"><label>塞車時上層接走</label><input type="range" id="lftUpEvery" min="20" max="300" step="10" value="60"><span class="val" id="lftUpEveryVal">60 秒</span></div>
       <div class="row"><label style="flex:auto;display:flex;align-items:center;gap:6px"><input type="checkbox" id="lifterSee">井道透明（看得到裡面的車廂；實際設備是實心外板）</label></div>
       <div id="lftMessage" role="status"></div>
     </div>
@@ -221,7 +223,7 @@
   ];
   var dev = location.protocol === 'file:' || /[?&]dev\b/.test(location.search), t = Date.now();
   if (dev) files.forEach(function (f) { document.write('<script src="js/' + f + '?t=' + t + '"><\/script>'); });
-  else document.write('<script src="js/app.bundle.js?v=92d59455b671"><\/script>');
+  else document.write('<script src="js/app.bundle.js?v=50537859b4aa"><\/script>');
 })();
 </script>
 </body>

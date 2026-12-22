@@ -16,7 +16,7 @@ function updateVisuals(t) {
     else if (p.reserved && !f) setLed(p.ledMat, C.blue, 1.2);
     else if (!f) setLed(p.ledMat, C.off, 0);
     else if (['docking','processing','undocking'].includes(f.state)) setLed(p.ledMat, C.green, 1.1);
-    else if (f.state === 'ready') setLed(p.ledMat, C.amber, 1.4 * pulse);
+    else if (f.state === 'ready' || f.state === 'lifterWait') setLed(p.ledMat, C.amber, 1.4 * pulse);
     else if (f.state === 'ntbOut') setLed(p.ledMat, C.amber, 1.4 * pulse);
     else if (f.state === 'lifterOut') setLed(p.ledMat, C.cyan, 1.1);                 // 放上 Lifter LD：等輸送段接走
     else if (f.state === 'buffered') setLed(p.ledMat, C.purple, 1.2);

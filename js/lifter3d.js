@@ -753,7 +753,7 @@
       BT(3.8, (s, p) => route(s, F0, [[TC_X, PZ], [TC_X, TB_Z], { rot: ['C'], to: 0 }, [TA_X, TB_Z]], p)),
       BT(3.6, (s, p) => route(s, F0, [[TA_X, TB_Z], { rot: ['B', 'A'], to: RZ }, [TA_X, 0]], p)),
       BT(2.2, (s, p) => route(s, F0, [[TA_X, 0], { rot: ['A'], to: 0 }, [HAND_X, 0]], p), ['Load req']),
-      cageTo(F0, ['Load req']), door(F0, 1, IL_L),                      // ← OUT_MECH：FOUP 已經在 LD 上，從這裡開始是車廂的動作
+      Object.assign(cageTo(F0, ['Load req']), { up: true }), door(F0, 1, IL_L),                      // ← OUT_MECH：FOUP 已經在 LD 上，從這裡開始是車廂的動作
       ST(2, (s, p) => { s.fy = p; }, IL_L),
       ST(1.3, (s, p) => { s.foup = { m: 'fork' }; s.fz = p; }, IL_L),
       ST(2, (s, p) => { s.fy = 1 - p; }, IL_H.concat('Access')),
@@ -767,10 +767,49 @@
       ST(2, (s, p) => { s.fy = p; }, IL_U),
       ST(1.3, (s, p) => { s.fz = 1 - p; }, IL_U),
       ST(2.4, (s, p) => { s.foup = { m: 'cv', f: F0, x: HAND_X, z: 0 }; s.fy = p < .5 ? 1 - p * 2 : 0; const c = p < .5 ? 1 : 1 - (p - .5) * 2; s.cd = c; s.fd[F0] = c; }, IL_C),
-      reset(F0),                                                        // ← IN_BELT
+      BT(0.6, (s, p) => ['A', 'B'].forEach(k => { s.rot[F0 + k] = lerp(s.rot[F0 + k], 0, p); })),   // ← IN_BELT（TRC 不用動，可能有貨在上面排隊）
       BT(3.4, (s, p) => route(s, F0, [[HAND_X, 0], [TA_X, 0], { rot: ['A', 'B'], to: RZ }, [TA_X, TB_Z]], p)),
       BT(2, (s, p) => route(s, F0, [[TA_X, TB_Z], [TA_X, PZ]], p)),
     ];
+    // ---- 送上樓的 FOUP 在輸送帶上排隊：C1 → TRC → TR1 → TRB → B1-1 → A1 → TRA，一個位置一個，前面空了才往前 ----
+    //   排到 TRA 的由 tripOut 接手（從 BELT_LD 那一步開始）送上 LD，LD 上永遠是「目前這一趟」的 FOUP（操作箱手動操作也是動它）。
+    //   TRB～TRA 上下樓共用，有貨要下來時（gate）先不讓後面的進 TRB，等前面的走完才放下來，不然兩邊會互相卡死
+    const BELT_LD = 3, LV = 0.7, RT = 0.9;                              // tripOut 的第幾步是 TRA → LD；輸送帶速度（m/s）、轉向機轉 90° 幾秒
+    const SLOT = [[TC_X, PZ], [TC_X, TB_Z], [(TA_X + TC_X) / 2, TB_Z], [TA_X, TB_Z], [TA_X, A1E - SEC_L / 2], [TA_X, A0 + SEC_L / 2], [TA_X, 0]];
+    const R_IN = { 1: ['C', RZ], 3: ['B', 0], 6: ['A', RZ] }, R_OUT = { 1: ['C', 0], 3: ['B', RZ] };   // 轉向機接貨、送出時的角度
+    const line = [], ROT = { A: 0, B: 0, C: RZ };                       // line：{ key, slot, to（-1＝停著）, p, x, z, r }，最前面的排第一個
+    let gate = false, upHold = false;
+    const ldBound = () => !!done && kind === 'out' && (!!cur && !!cur.belt || s.foup.m === 'cv' && s.foup.x > HAND_X + 0.01);   // 目前這一趟還在 TRA → LD 的路上
+    const rotOwn = () => !done ? '' : kind === 'in' ? 'AB' : ldBound() ? 'A' : '';                     // 目前這一趟正在用哪幾台轉向機
+    const slotFull = i => line.some(t => t.slot === i || t.to === i) || (i === 6 && ldBound());
+    const rotAt = q => !q || Math.abs(ROT[q[0]] - q[1]) < 1e-3;
+    function syncRot(own) { for (const k in ROT) if (own.includes(k)) ROT[k] = s.rot[F0 + k]; else { s.rot[F0 + k] = ROT[k]; if (snap) snap.rot[F0 + k] = ROT[k]; } }
+    function lineTick(dt) {
+      const own = rotOwn(), moved = new Set();
+      const belt = (id, d) => { if (moved.has(id)) return; moved.add(id); cvAng[id] = (cvAng[id] || 0) + d; setTrack(id, cvAng[id]); };
+      for (const t of line) {
+        if (t.to < 0) {
+          const n = t.slot + 1; if (n > 6 || slotFull(n)) continue;
+          if (n === 3 && (gate || (done && kind === 'in'))) continue;
+          if (n === 6 && own.includes('A')) continue;
+          if (!rotAt(R_OUT[t.slot]) || !rotAt(R_IN[n])) continue;
+          t.to = n; t.p = 0;
+        }
+        const a = SLOT[t.slot], b = SLOT[t.to], x0 = t.x, z0 = t.z;
+        t.p = clamp(t.p + dt * LV / Math.hypot(b[0] - a[0], b[1] - a[1]));
+        t.x = lerp(a[0], b[0], t.p); t.z = lerp(a[1], b[1], t.p);
+        RUNS.forEach(r => { const al = r.axis === 'x' ? t.x : t.z, cr = r.axis === 'x' ? t.z : t.x;
+          if (r.f === F0 && Math.abs(cr - r.cross) < 0.3 && al > r.lo - 0.25 && al < r.hi + 0.25) belt(r.id, r.axis === 'x' ? t.x - x0 : t.z - z0); });
+        ['A', 'B', 'C'].forEach(k => { const u = TRANS[F0][k]; if (Math.hypot(t.x - u.x, t.z - u.z) < TS / 2 + 0.2) belt(u.id, (t.x - x0) * Math.cos(ROT[k]) - (t.z - z0) * Math.sin(ROT[k])); });
+        if (t.p >= 1) { t.slot = t.to; t.to = -1; }
+      }
+      [[1, 'C'], [3, 'B'], [6, 'A']].forEach(([i, k]) => {               // 轉向機：上面有貨就轉到送出的方向，空的就轉回接貨的方向
+        if (own.includes(k) || line.some(t => t.to >= 0 && (t.slot === i || t.to === i))) return;
+        const on = line.find(t => t.slot === i), to = on ? R_OUT[i] : R_IN[i]; if (!to) return;
+        const m = dt * Math.PI / 2 / RT, d = Math.max(-m, Math.min(m, to[1] - ROT[k])); ROT[k] += d; if (on) on.r += d;
+      });
+      syncRot(own);
+    }
     let pio = '', run = true, man = null, kind = '', step = 0, cyc = 0, lastCyc = 0;   // run：自動運轉中（操作箱的 START／STOP）；man：操作箱手動操作的狀態（取代 s 顯示）
     const shown = () => man || s;
     const finish = f => { cur = null; q = []; lastCyc = cyc; const d = done; done = null; s.foup = f === F0 ? s.foup : { m: 'none' }; if (d) d(f); };   // f：FOUP 最後在哪一層
@@ -831,11 +870,18 @@
       // kind 'out'：FOUP 在 F0 的 C1，送上樓；'in'：從樓上帶一個 FOUP 下來送到 F0 的 B1。走完呼叫 cb（FOUP 最後在哪一層）
       start(kd, cb) {
         kind = kd; step = 0; cyc = 0;
-        if (kind === 'out') { s.foup = { m: 'cv', f: F0, x: TC_X, z: PZ }; s.fr = FOUP_R; q = tripOut(); }
+        if (kind === 'out') { const t = line.shift(); s.foup = { m: 'cv', f: F0, x: TA_X, z: 0 }; s.fr = t.r; q = tripOut().slice(BELT_LD); step = BELT_LD; }   // 接手排在 TRA 上的那個
         else { s.foup = { m: 'none' }; q = tripIn(); }
         cur = null; done = cb;
       },
       clear() { s.foup = { m: 'none' }; },
+      // 輸送帶上排隊的 FOUP（送上樓）
+      feed(key) { line.push({ key, slot: 0, to: -1, p: 0, x: TC_X, z: PZ, r: FOUP_R }); },              // C1 上的 FOUP 交給輸送帶
+      portClear: () => !line.some(t => t.slot === 0),                       // C1 那一節空了
+      head: () => line.length && line[0].slot === 6 ? line[0].key : null,   // 排到 TRA、可以開始這一趟的
+      runClear: () => !line.some(t => t.slot >= 3 || t.to >= 3),            // 上下樓共用的那段（TRB～TRA）沒有貨
+      queue: () => line, queueY: base(F0) + CV_TOP,
+      gate(v) { gate = v; }, upHold(v) { upHold = v; },                     // gate：不讓後面的進 TRB；upHold：上層平台滿了，車廂先不取貨
       // 井道外板：true＝實心鋼板（實際設備的樣子），false＝透明網板（像 lifter.html，看得到裡面的車廂）
       shaftSolid(on) {
         const sp = []; scene.traverse(o => { if (o.isMesh && o.material.userData && o.material.userData.shaft) sp.push(o); });   // 合併之後的網格
@@ -852,12 +898,14 @@
       foup: () => { const s = shown(); return s.foup.m === 'none' ? null : { p: foupPos, r: s.fr, hidden: s.foup.m === 'fork' ? foupPos.y + 0.2 > CUT : s.foup.f !== F0 }; },   // FOUP 一半以上進到天花板就不畫（主模擬的 FOUP 不能裁切）
       tick(dt) {
         if (run && !man) {
-          if (!cur && q.length) { cur = q.shift(); step++; snap = clone(s); el = 0; cur.dd = typeof cur.d === 'function' ? cur.d(snap) : cur.d; }
+          const own = rotOwn();
+          if (!cur && q.length && !(q[0].up && upHold)) { cur = q.shift(); step++; snap = clone(s); el = 0; cur.dd = typeof cur.d === 'function' ? cur.d(snap) : cur.d; }
           if (cur) {
             el += dt; cyc += dt; const p = clamp(el / cur.dd);
             s = clone(snap); cur.f(s, ease(p));
             if (p >= 1) { cur = null; if (!q.length && done) finish(kind === 'out' ? FU : F0); }
           }
+          syncRot(own); lineTick(dt);
         }
         apply(shown(), pio);
       },
