@@ -27,7 +27,7 @@ function benchRun() {
   const M = { lostSec: 0, faultSec: 0, alarms: {}, maxWait: 0, stuckSec: 0 };
   const alarmSeen = new Set();
   function step() {
-    simTime += dt; stepPorts(dt); stepVehicles(dt); commTick(dt); hmiTick(dt); alarmTick(dt);
+    simTime += dt; stepPorts(dt); ntbTick(dt); lifterTick(dt); stepVehicles(dt); commTick(dt); hmiTick(dt); alarmTick(dt);
     dispT += dt; if (dispT >= 0.5) { dispT = 0; dispatch(); }
     // 情境事件
     if (P.scen === 'jam' && simTime % 1200 < dt && simTime > 1) {
@@ -79,6 +79,7 @@ function benchNext() {
   const [comm, disp] = S.combos[S.i], id = 'b' + Date.now();
   S.cur = id;
   const q = new URLSearchParams({ bench: 1, id, seed: S.opt.seed, comm, disp, hours: S.opt.hours, scen: S.opt.scen, alarms: S.opt.alarms ? 1 : 0 });
+  if (URLP.has('dev')) q.set('dev', '1');                                       // 主畫面讀原始檔時，背景也讀原始檔（不然會跑到舊的合併檔）
   const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;width:2px;height:2px;left:0;bottom:0;border:0;opacity:0.01;pointer-events:none';   // 留在畫面內（太遠或隱藏的話，有些瀏覽器會把它的計時器放慢）
   f.src = location.href.split('?')[0].split('#')[0] + '?' + q; document.body.appendChild(f); S.frame = f;
   benchProgress(0);

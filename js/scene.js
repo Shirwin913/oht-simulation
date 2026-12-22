@@ -27,7 +27,7 @@ const GFX = (() => {
   return { pref, gpu, weak, level: pref === 'auto' ? (weak ? 'mid' : 'high') : pref, lod: 45, fps: 0, drops: 0 };
 })();
 // 比較實驗（背景執行）不需要畫面：用一個什麼都不畫的假 renderer，省掉 WebGL
-const renderer = BENCH ? { domElement: document.createElement('canvas'), setPixelRatio() {}, setSize() {}, render() {}, shadowMap: {} }
+const renderer = BENCH ? { domElement: document.createElement('canvas'), setPixelRatio() {}, setSize() {}, render() {}, shadowMap: {}, capabilities: { getMaxAnisotropy: () => 1 } }
   : new THREE.WebGLRenderer({ antialias: !GFX.weak && GFX.level === 'high', powerPreference: 'high-performance' });   // 反鋸齒在內顯上很吃效能
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
