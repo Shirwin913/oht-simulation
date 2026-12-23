@@ -396,7 +396,7 @@ const GFX_LEVELS = {
 };
 const GFX = (() => {
   let pref = 'auto'; try { pref = localStorage.getItem('ohtGfx') || 'auto'; } catch (e) {}
-  if (pref !== 'auto' && !GFX_LEVELS[pref]) pref = 'auto';
+  if (pref !== 'auto' && pref !== 'real' && !GFX_LEVELS[pref]) pref = 'auto';
   let gpu = '', weak = false;
   if (!BENCH) try {
     const gl = document.createElement('canvas').getContext('webgl'), ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
@@ -405,7 +405,8 @@ const GFX = (() => {
       && !/RTX|GTX|Quadro|Radeon RX|Radeon Pro|Arc\(TM\) A|Arc A/i.test(gpu);
     const lc = gl && gl.getExtension('WEBGL_lose_context'); if (lc) lc.loseContext();
   } catch (e) {}
-  return { pref, gpu, weak, level: pref === 'auto' ? (weak ? 'mid' : 'high') : pref, lod: 45, fps: 0, drops: 0 };
+  return { pref, gpu, weak, level: pref === 'auto' ? (weak ? 'mid' : 'high') : pref === 'real' ? 'high' : pref,   // real＝「高」再加上擬真（realistic.js）
+    lod: 45, fps: 0, drops: 0 };
 })();
 // 比較實驗（背景執行）不需要畫面：用一個什麼都不畫的假 renderer，省掉 WebGL
 const renderer = BENCH ? { domElement: document.createElement('canvas'), setPixelRatio() {}, setSize() {}, render() {}, shadowMap: {}, capabilities: { getMaxAnisotropy: () => 1 } }
@@ -903,7 +904,7 @@ const OHTTravelModel = (() => {
 ;
 
 // ===== travel_detail.js =====
-// travel_detail.js — 精細版走行模組（3D 演示：「看軌道」教學的走行機構、換手示範；還有放到維修區地面的天車，vehicle.js placeVehicle）
+// travel_detail.js — 精細版走行模組（3D 演示：「看軌道」教學的走行機構、換手示範；還有放到維修區地面、透視時離鏡頭近的天車，vehicle.js fineTravel）
 // 全廠模擬的其他天車繼續用 travel_mechanism.js 的簡化版，所以工廠裡的效能不受影響。
 // 來源：OHT_Travel_Model_V31（照實車照片細修：扇形換手齒輪、電控面、安裝擋板、步進馬達、感測器橫桿…）。
 // 跟簡化版的差別：回轉軸承以下的連接座比較長（車廂要往下 0.10 m 才接得上）；create(ox, -1) 會把整組轉 180°，
@@ -1305,6 +1306,30 @@ const OHTTravelDetail = (() => {
  return {create,setHand,update,roll,mountYaw};
 })();
 
+// 精細版才加的車頂零件（座標是車廂本地；來源 OHT_Travel_Model_V31）：
+//   集電器：工字形斷面，沿車頭方向擺在車頂上；光學模組：灰殼＋紅窗、套在 U 形鈑金罩裡，罩腳站在集電器頂面，
+//   背面出線接到後面那組走行部的光纖放大器（接哪裡是推測）
+//   drop：車廂比走行部低多少（教學 0.10；全廠的車廂沒有往下移 → 0，集電器改放在車頂板下面、壓扁一點才不會撞到側移固定節）
+function travelRoofParts(g, { own = [], drop = .10 } = {}) {
+  const T = THREE;
+  const mk = (color, metalness, roughness) => { const m = new T.MeshStandardMaterial({ color, metalness, roughness }); own.push(m); return m; };
+  const colM = mk(0x202327, .35, .43), gm = mk(0x8d9296, .25, .5), fm = mk(0x50565b, .2, .5), lm = mk(0x15171a, .4, .4), rm = mk(0x8b101b, .2, .22), sm = mk(0xb8bec3, .7, .35), cm = mk(0x3c4146, .1, .6);
+  const L = .48, w = .23, n = .19, h = drop ? .085 : .058, t = drop ? .014 : .010, roofY = drop ? -.165 : -.239;
+  const prof = new T.Shape(), pts = [[-w, 0], [w, 0], [w, t], [n, t], [n, h - t], [w, h - t], [w, h], [-w, h], [-w, h - t], [-n, h - t], [-n, t], [-w, t]];
+  prof.moveTo(...pts[0]); pts.slice(1).forEach(q => prof.lineTo(...q)); prof.closePath();
+  const cg = new T.ExtrudeGeometry(prof, { depth: L, bevelEnabled: false }); cg.rotateY(Math.PI / 2); cg.translate(-L / 2, roofY, 0); own.push(cg);
+  g.add(new T.Mesh(cg, colM));
+  const dy = drop;   // V31 裡光學模組的座標是以走行部為準、車廂往下 0.10，換成車廂本地要加回來
+  const part = (geo, m, x, y, z) => { own.push(geo); const o = new T.Mesh(geo, m); o.position.set(x, y + dy, z); g.add(o); return o; };
+  const bx = (a, b, c, m, x, y, z) => part(new T.BoxGeometry(a, b, c), m, x, y, z);
+  bx(.13, .12, .10, gm, 0, .015, .16); bx(.112, .085, .012, fm, 0, .015, .215); bx(.09, .065, .006, rm, 0, .015, .2235); bx(.004, .065, .007, fm, 0, .015, .2237);
+  part(new T.CylinderGeometry(.026, .026, .07, 24), lm, 0, -.08, .16); part(new T.CylinderGeometry(.03, .03, .022, 24), lm, 0, -.095, .16);
+  bx(.142, .004, .11, sm, 0, .077, .16);
+  for (const s of [-1, 1]) { bx(.004, .257, .11, sm, s * .069, -.0515, .16); bx(.03, .004, .11, sm, s * .082, -.178, .16); }
+  part(new T.TubeGeometry(new T.CatmullRomCurve3([[-.03, .02, .10], [-.03, .02, .072], [-.07, .035, .075], [-.11, .065, .11], [-.145, .062, .148], [-.17, .06, .151]].map(q => new T.Vector3(q[0], q[1] + dy, q[2]))), 40, .006, 8, false), cm, 0, -dy, 0);
+  part(new T.CylinderGeometry(.011, .011, .02, 16), lm, -.03, .02, .10).rotation.x = Math.PI / 2;
+}
+
 ;
 
 // ===== track.js =====
@@ -1314,7 +1339,7 @@ const OHTTravelDetail = (() => {
 //   直線段鋁色、彎道段淺綠色；頂板下方有非接觸供電線；外側有溝槽
 // 軌道頂面是一大片平面：反光太強時，「高」畫質的環境反射會把天花板燈條照成一塊一塊的亮斑（彎道最明顯），所以霧一點、反射弱一點
 const RAIL_LOOK = { metalness: 0.45, roughness: 0.7, envMapIntensity: 0.2 };
-const railMat = mat(0xffffff, RAIL_LOOK);
+const railMat = mat(0xffffff, RAIL_LOOK); railMat.userData.even = true;   // even：擬真畫質時表面保持平整（realistic.js）
 const TRACK_XRAY_MATERIALS=[railMat];
 // ---------- 分岔／匯流處（照現場：分岔、匯流和彎道是一整片白色的板件，直軌是鋁擠型，兩者斷面一樣大）----------
 // 每個分岔／匯流點，算出相連的各段從節點開始「跟其他路線還疊在一起」的長度 J；這段範圍叫「交會段」：
@@ -1470,11 +1495,12 @@ const inJunctionRun = (sg, d) => (junctionRuns.get(sg.id) || []).some(([a, b]) =
       const m = new THREE.Mesh(g, material); m.renderOrder = 1; m.castShadow = cast; m.frustumCulled = false; scene.add(m);
     };
     const rect = (cx, cy, hx, hy) => [[cx - hx, cy + hy], [cx + hx, cy + hy], [cx + hx, cy - hy], [cx - hx, cy - hy]];
-    sweepMesh(PROF, mat(0xf1eee6, RAIL_LOOK), true);                                     // 白色板件本體（彎道、分岔、匯流）
+    const plateMat = mat(0xf1eee6, RAIL_LOOK); plateMat.userData.even = true;
+    sweepMesh(PROF, plateMat, true);                                     // 白色板件本體（彎道、分岔、匯流）
     sweepMesh(rect(0, 0.274, 0.025, 0.01), mat(0x1b1f24, { roughness: 0.8 }), false, { offset: false });   // 供電線（藏在頂板下面 2 cm：不能也往鏡頭拉，不然遠一點看會透出頂板，變成一條黑線）
   }
   const N = samples.length;
-  const grooveMat = mat(0x8a939b, { metalness: 0.5 }); grooveMat.userData.fineDetail = true;   // 外側溝槽：只在「高」畫質畫（scene.js applyGfx；遠看看不出來，卻有幾十萬個三角形）
+  const grooveMat = mat(0x8a939b, { metalness: 0.5 }); grooveMat.userData.fineDetail = true; grooveMat.userData.even = true; TRACK_XRAY_MATERIALS.push(grooveMat);   // 外側溝槽：只在「高」畫質畫（scene.js applyGfx；遠看看不出來，卻有幾十萬個三角形）
   const parts = [ // [幾何, y 偏移, 側向偏移, 是否套用軌道顏色, 材質]
     [new THREE.BoxGeometry(1, 0.018, 0.62), 0.293, 0, true],       // 頂板
     [new THREE.BoxGeometry(1, 0.452, 0.023), 0.076, 0.2985, true],      // 側壁（內面 ±0.287，外面 ±0.31）
@@ -1520,7 +1546,7 @@ const inJunctionRun = (sg, d) => (junctionRuns.get(sg.id) || []).some(([a, b]) =
     return (x, z) => { const i = Math.floor(x / r), j = Math.floor(z / r);
       for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const [px, pz] of cell.get(key(i + a, j + b)) || []) if (Math.hypot(px - x, pz - z) < r) return false;
       const k = key(i, j); if (!cell.has(k)) cell.set(k, []); cell.get(k).push([x, z]); return true; }; };
-  const placeInst = (geo, material, list) => {
+  const placeInst = (geo, material, list) => { material.userData.even = true;
     const im = new THREE.InstancedMesh(geo, material, list.length); im.castShadow = true; im.frustumCulled = false;
     list.forEach(([x, y, z, ang, sy], i) => { d.position.set(x, y, z); d.rotation.set(0, ang, 0); d.scale.set(1, sy || 1, 1); d.updateMatrix(); im.setMatrixAt(i, d.matrix); });
     scene.add(im);
@@ -1796,11 +1822,13 @@ function updateLifterUI() {
   const held = pi && pi.err ? `<b style="color:#f87171">異常 ${pi.err}</b>` : md === 'manual' || pi && pi.mode === 'manual' ? '<b style="color:#fbbf24">操作箱手動操作中（自動搬送暫停）</b>' : md === 'stop' ? '<b style="color:#fbbf24">操作箱已按 STOP（自動搬送暫停）</b>' : '';
   const act = held ? held + (L.f ? `，${L.f.id} 還在 Lifter 裡` : '') : L.owner.down ? '停機中' : L.mode === 'out' ? `把 ${L.f ? L.f.id : 'FOUP'} 送上 8F` : L.mode === 'in' ? `把 ${L.f ? L.f.id : 'FOUP'} 從 8F 送下來` : '待命';
   const n = lifterOnDeck(L), wait = vehicles.filter(v => v.state === 'e84' && v.op === 'drop' && v.job && v.job.to === L.out && lifterPortBusy(L.out)).length;
-  el.innerHTML = `<div><b>狀態</b>：${act} · 車廂${cage}</div>`
-    + `<div><b>${L.out.name}（送上樓）</b>：${lifterPortText(L.out)}</div>`
-    + `<div><b>${L.in.name}（從樓上下來）</b>：${lifterPortText(L.in)}</div>`
-    + `<div><b>6F 平台</b>：${n >= 9 ? '<b style="color:#f87171">滿了 9／9</b>' : `${n}／9 個位置有貨`}${wait ? ' · 天車吊著貨在 C1 上方等' : ''}</div>`
-    + `<div class="mut">累計送上 8F ${L.sent} 個／從 8F 收到 ${L.recv} 個${LFT.jam ? ' · 塞車情境中' : LFT.auto ? ` · 下次自動：送上約 ${Math.max(0, L.outT).toFixed(0)} 秒、下來約 ${Math.max(0, L.inT).toFixed(0)} 秒後` : ' · 自動叫貨已關閉'}</div>`;
+  // 每列固定一個項目；整塊高度固定，字變多就在裡面捲動（css 的 .live）
+  const kv = (k, v) => `<div class="kv"><b>${k}</b><span>${v}</span></div>`;
+  el.innerHTML = kv('狀態', act) + kv('車廂', cage)
+    + kv('C1 送上樓', lifterPortText(L.out)) + kv('B1 下來', lifterPortText(L.in))
+    + kv('6F 平台', (n >= 9 ? '<b style="color:#f87171">滿了 9／9</b>' : `${n}／9 個位置有貨`) + (wait ? ' · 天車吊著貨在等' : ''))
+    + kv('累計', `送上 ${L.sent} 個／下來 ${L.recv} 個`)
+    + kv('下次自動', LFT.jam ? '塞車情境中' : LFT.auto ? `送上 ${Math.max(0, L.outT).toFixed(0)} 秒後、下來 ${Math.max(0, L.inT).toFixed(0)} 秒後` : '自動叫貨已關閉');
 }
 {
   const $l = id => document.getElementById(id);
@@ -3442,7 +3470,7 @@ function setLpDoor(p, open) {
   // 接板只在直軌（鋁擠型一段一段接起來）；彎道、分岔、匯流是一整片板件，沒有接板。
   // 接板貼在軌道兩側外面，不能橫穿過槽底的縫（不然從下面看會有一片板子卡在縫裡）
   segs.forEach(sg => { for (let s = 1.5; s < sg.len - 0.2; s += 3) { if (onLifter(sg, s, LIFT_HALF + 0.6) || sg.curveAt(s) || inJunctionRun(sg, s - .4) || inJunctionRun(sg, s + .4)) continue; const f = frameAt(sg, s); if (!joints.some(j => Math.hypot(j.x - f.x, j.z - f.z) < 1.2)) joints.push(f); } });   // 兩段軌道疊在一起的地方不要重複放
-  const jGeo = new THREE.BoxGeometry(0.035, 0.452, 0.012), jMat = mat(0x9aa4ad, { metalness: 0.6, roughness: 0.35 });
+  const jGeo = new THREE.BoxGeometry(0.012, 0.452, 0.012), jMat = mat(0xc3cad0, RAIL_LOOK); jMat.userData.even = true; TRACK_XRAY_MATERIALS.push(jMat);   // 跟軌道差不多的顏色，只留一條細縫
   const jim = new THREE.InstancedMesh(jGeo, jMat, joints.length * 2), o3 = new THREE.Object3D();
   joints.forEach((f, i) => [-1, 1].forEach((sd, k) => { o3.position.set(f.x + sd * .316 * f.nx, H + .076, f.z + sd * .316 * f.nz); o3.rotation.set(0, f.th, 0); o3.updateMatrix(); jim.setMatrixAt(i * 2 + k, o3.matrix); }));
   jim.castShadow = true; jim.frustumCulled = false; scene.add(jim);
@@ -3507,6 +3535,299 @@ const FINE_LOOK = { hemi: 0.45, sun: 0.85 };
   const base = applyGfx;
   applyGfx = function (level, why) { base(level, why); setFineLook(level === 'high'); };   // eslint-disable-line no-global-assign
 }
+
+;
+
+// ===== realistic.js =====
+// realistic.js — 畫質「擬真」：讓整座廠看起來像真的東西（「設定 → 畫質 → 擬真」，最吃顯示卡，需要 WebGL2）
+//   只改「怎麼畫」，模型、模擬都不動；切回其他畫質就完全還原。做法：
+//   1. 顏色在線性空間算光（平常是直接拿螢幕顏色去算，明暗會偏塑膠感）
+//   2. 表面質感：金屬拉絲、烤漆細微起伏、使用過的不均勻反光（shader 裡用雜訊算，不用貼圖）
+//   3. 無塵室環境反射：天花板一排排燈板會映在金屬、玻璃、烤漆面上
+//   4. 影子：離遮住它的東西越遠越柔（PCSS），貼著的地方才銳利，像天花板整片燈照下來
+//   5. 後製：接觸陰影（SSAO，角落、物品底下變暗）、亮面地板倒影（SSR）、燈光光暈、輕微暗角
+//   6. 時間累積反鋸齒（TAA）：每張畫面錯開不到一個像素再疊起來，邊緣、細線、影子和倒影的顆粒都會變平順
+// 載入順序：detail.js 之後（會包住 applyGfx／applyRealLight，讓它們改完設定後再套一次擬真）
+const REALX = { soft: .07, keep: 0, maxPx: 3e6, envK: .42, sun: 1.75, hemi: .1, exposure: .78, on: false,   // soft：影子多柔；maxPx：最多畫幾個像素（4K 螢幕全螢幕時降一點解析度，才跑得順）；envK：環境光（反射）強度；sun：主光；調亮度改這幾個
+  env: null, saved: new Map(), rt: null, frame: 0 };
+if (!BENCH) (function () {
+  // ---------- 材質：改 three.js 的 shader 片段，只有加了 OHT_REAL 的材質會用到 ----------
+  const C = THREE.ShaderChunk;
+  C.uv_pars_vertex += '\n#ifdef OHT_REAL\n varying vec3 vOhtP;\n#endif\n';
+  C.project_vertex += '\n#ifdef OHT_REAL\n vOhtP = transformed;\n#ifdef USE_INSTANCING\n vOhtP *= vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));\n#endif\n#endif\n';   // 有縮放的零件：換成實際公尺數，紋路才不會被拉長
+  C.uv_pars_fragment += `
+#ifdef OHT_REAL
+  varying vec3 vOhtP;
+  float ohtH(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+  float ohtN(vec3 p) {
+    vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+    return mix(mix(mix(ohtH(i), ohtH(i + vec3(1,0,0)), f.x), mix(ohtH(i + vec3(0,1,0)), ohtH(i + vec3(1,1,0)), f.x), f.y),
+               mix(mix(ohtH(i + vec3(0,0,1)), ohtH(i + vec3(1,0,1)), f.x), mix(ohtH(i + vec3(0,1,1)), ohtH(i + vec3(1,1,1)), f.x), f.y), f.z);
+  }
+#endif
+`;
+  // 軟影子：先找附近擋光的東西有多高，再決定要糊多寬。sun.shadow.radius 平常沒用到，拿來帶兩個數：整數＝深度差換成幾格（texel）、小數＝第幾張畫面
+  const SH = C.shadowmap_pars_fragment;
+  C.shadowmap_pars_fragment = SH.replace('float getShadow(', `
+  #ifdef OHT_REAL
+  float ohtShadow(sampler2D sm, vec2 size, float rad, vec3 c) {
+    float K = floor(rad), a0 = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))) + fract(rad) * 9.888);
+    vec3 dx = dFdx(c), dy = dFdy(c); float det = dx.x * dy.y - dx.y * dy.x;                       // 斜面自己不要遮到自己
+    vec2 g = abs(det) > 1e-14 ? vec2(dy.y * dx.z - dx.y * dy.z, dx.x * dy.z - dy.x * dx.z) / det : vec2(0.);
+    g = clamp(g, vec2(-1.2), vec2(1.2)); vec2 tx = 1. / size;
+    float sr = clamp(K * .035, 3., 42.), sum = 0., n = 0.;
+    for (int i = 0; i < 10; i++) { float k = sqrt((float(i) + .5) / 10.), a = a0 + float(i) * 2.39996; vec2 o = vec2(cos(a), sin(a)) * k * sr * tx;
+      float d = unpackRGBAToDepth(texture2DLodEXT(sm, c.xy + o, 0.)); if (d < c.z + min(dot(g, o), 0.) - 1.2e-4) { sum += d; n += 1.; } }
+    if (n < .5) return 1.;
+    float w = clamp((c.z - sum / n) * K, 1.1, 60.), s = 0.;
+    for (int i = 0; i < 16; i++) { float k = sqrt((float(i) + .5) / 16.), a = a0 + 1.7 + float(i) * 2.39996; vec2 o = vec2(cos(a), sin(a)) * k * w * tx;
+      s += step(c.z + min(dot(g, o), 0.) - 1e-5 * w, unpackRGBAToDepth(texture2DLodEXT(sm, c.xy + o, 0.))); }
+    return s / 16.;
+  }
+  #endif
+  float getShadow(`).replace('#if defined( SHADOWMAP_TYPE_PCF )\n', '#if defined( OHT_REAL )\n shadow = ohtShadow(shadowMap, shadowMapSize, shadowRadius, shadowCoord.xyz);\n#elif defined( SHADOWMAP_TYPE_PCF )\n');
+
+  // 這裡 diffuseColor、roughnessFactor、metalnessFactor、normal 都算好了，還沒打光
+  C.emissivemap_fragment = `
+#if defined( OHT_REAL ) && defined( STANDARD )
+  {
+    diffuseColor.rgb = pow(max(diffuseColor.rgb, 0.), vec3(2.2));
+    totalEmissiveRadiance = pow(max(totalEmissiveRadiance, 0.), vec3(2.2));
+    vec3 q = vOhtP, dq = fwidth(q); float px = max(dq.x, max(dq.y, dq.z));          // px：一個像素涵蓋幾公尺，太遠就不算細節（不然會閃）
+    float wear = ohtN(q * 2.3) * .6 + ohtN(q * 9.) * .4 - .5;                        // 擦拭、使用過的不均勻
+    float met = smoothstep(.32, .55, metalnessFactor);
+    #ifdef OHT_EVEN
+      wear = 0.;
+    #endif
+    #ifdef OHT_FLOOR
+      vec2 cell = floor(q.xy / .6);                                                  // 每塊地板深淺差一點點
+      diffuseColor.rgb *= 1. + (ohtH(vec3(cell, 1.)) - .5) * .09 + wear * .07;
+      roughnessFactor = clamp(.32 + wear * .16, .16, 1.);
+    #else
+      metalnessFactor = mix(metalnessFactor, .86, met); diffuseColor.rgb = mix(diffuseColor.rgb, pow(diffuseColor.rgb, vec3(.62)), met);   // 金屬本身反光率高，不壓暗
+      roughnessFactor = clamp(roughnessFactor * mix(.86, .8, met) + wear * mix(.1, .12, met), .16, 1.);
+      diffuseColor.rgb *= 1. + wear * .045;
+      float near = 1. - smoothstep(.0006, .0026, px);
+      #ifdef OHT_EVEN
+        near = 0.;                                                                   // 軌道：很多短塊接起來的，不加斑駁和紋路，才會是平整的一整條
+      #endif
+      if (near > 0.) {
+        if (met > .5) {                                                              // 金屬：順著長邊的拉絲
+          vec3 fn = abs(normalize(cross(dFdx(q), dFdy(q))));
+          vec3 s = fn.y > .6 ? vec3(3., 3., 950.) : vec3(3., 950., 3.);
+          float b = ohtN(q * s) - .5;
+          roughnessFactor = clamp(roughnessFactor + b * .12 * near, .14, 1.); diffuseColor.rgb *= 1. + b * .05 * near;
+        } else {                                                                     // 烤漆、塑膠：很細的橘皮紋
+          vec3 p = q * 260.; float n0 = ohtN(p);
+          vec3 g = vec3(ohtN(p + vec3(.35,0,0)) - n0, ohtN(p + vec3(0,.35,0)) - n0, ohtN(p + vec3(0,0,.35)) - n0);
+          normal = normalize(normal + (viewMatrix * vec4(g, 0.)).xyz * .022 * near);
+        }
+      }
+    #endif
+  }
+#endif
+` + C.emissivemap_fragment;
+  C.encodings_fragment = '#ifndef OHT_RAW\n' + C.encodings_fragment + '\n#endif\n';      // 標籤、指示燈、畫面：顏色照原本的，不轉換
+
+  const mats = fn => scene.traverse(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(fn); });
+  function sweep() {                                                  // 新建的材質（FOUP 換外形、複製材質…）也要套到
+    mats(m => {
+      const std = m.isMeshStandardMaterial, k = std ? 'OHT_REAL' : 'OHT_RAW'; if (m.defines && k in m.defines) return;
+      if (!REALX.saved.has(m)) REALX.saved.set(m, { env: m.envMapIntensity, had: !!m.defines });
+      m.defines = Object.assign({}, m.defines, { [k]: '' }); if (m === floor.material) m.defines.OHT_FLOOR = ''; if (m.userData.even) m.defines.OHT_EVEN = '';
+      if (std) m.envMapIntensity = REALX.envK; m.needsUpdate = true;
+    });
+  }
+  function unsweep() {
+    REALX.saved.forEach((s, m) => { if (m.defines) { delete m.defines.OHT_REAL; delete m.defines.OHT_RAW; delete m.defines.OHT_FLOOR; delete m.defines.OHT_EVEN; if (!s.had) delete m.defines; }
+      if (s.env !== undefined) m.envMapIntensity = s.env; m.needsUpdate = true; });
+    REALX.saved.clear();
+  }
+
+  // ---------- 環境：無塵室（白天花板＋一排排燈板、淺灰牆、亮面地板），只用來反射和補環境光 ----------
+  function makeEnv() {
+    const es = new THREE.Scene(), B = (c, k = 1) => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(k), side: THREE.DoubleSide });
+    const room = new THREE.Mesh(new THREE.BoxGeometry(60, 14, 60), [B(0xb4bbc0), B(0xb4bbc0), B(0xc6ccd0), B(0x868d92), B(0xaab1b6), B(0xaab1b6)]); room.position.y = 4; es.add(room);
+    for (let i = -4; i <= 4; i++) for (let j = -5; j <= 5; j++) { const l = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 1.1), B(0xf6faff, 6)); l.rotation.x = Math.PI / 2; l.position.set(i * 6.2, 10.8, j * 5); es.add(l); }
+    for (let i = -3; i <= 3; i++) { const p = new THREE.Mesh(new THREE.BoxGeometry(3.4, 5, 2.4), B(i % 2 ? 0xc3c9ce : 0x3b4147)); p.position.set(i * 7.5, -.5, i % 2 ? 22 : -21); es.add(p); }   // 遠處的機台輪廓
+    const pm = new THREE.PMREMGenerator(renderer), t = pm.fromScene(es, .008).texture; pm.dispose(); return t;
+  }
+  // ---------- 地板：淺灰亮面高架地板 ----------
+  let tile = null; const old = {};
+  function makeTile() {
+    const n = 512, c = document.createElement('canvas'); c.width = c.height = n; const g = c.getContext('2d');
+    g.fillStyle = '#7f878d'; g.fillRect(0, 0, n, n);
+    for (let i = 0; i < 9000; i++) { const v = 108 + Math.random() * 42 | 0; g.fillStyle = 'rgba(' + v + ',' + (v + 4) + ',' + (v + 7) + ',.35)'; g.fillRect(Math.random() * n, Math.random() * n, 1 + Math.random() * 3, 1 + Math.random() * 3); }   // 石紋貼面
+    for (let i = 0; i < 12; i++) for (let j = 0; j < 12; j++) { const x = 62 + i * 35.3, y = 62 + j * 35.3, r = g.createRadialGradient(x, y, 2, x, y, 8.5); r.addColorStop(0, '#22272b'); r.addColorStop(.75, '#2e3438'); r.addColorStop(1, 'rgba(120,128,134,0)'); g.fillStyle = r; g.beginPath(); g.arc(x, y, 8.5, 0, 7); g.fill(); }
+    g.strokeStyle = '#3d4448'; g.lineWidth = 5; g.strokeRect(0, 0, n, n); g.strokeStyle = 'rgba(190,197,202,.6)'; g.lineWidth = 2; g.strokeRect(5, 5, n - 10, n - 10);
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(FLOOR_W / .6, FLOOR_D / .6); t.anisotropy = renderer.capabilities.getMaxAnisotropy(); return t;
+  }
+
+  // ---------- 牆：人員視角才看得到（俯瞰時會擋住），無塵室的烤漆壁板 ----------
+  let walls = null;
+  function makeWalls() {
+    const n = 256, c = document.createElement('canvas'); c.width = c.height = n; const g = c.getContext('2d');
+    g.fillStyle = '#c9cfd3'; g.fillRect(0, 0, n, n); g.fillStyle = '#8f979d'; g.fillRect(0, 0, 3, n); g.fillStyle = '#e3e7ea'; g.fillRect(3, 0, 2, n);
+    const m = [FLOOR_W, FLOOR_D].map(w => { const t = new THREE.CanvasTexture(c); t.wrapS = THREE.RepeatWrapping; t.repeat.set(w / 1.2, 1); t.anisotropy = 8; return new THREE.MeshStandardMaterial({ map: t, roughness: .45, metalness: 0 }); });
+    walls = new THREE.Group();
+    [[0, -1, 0, 0], [0, 1, Math.PI, 0], [-1, 0, Math.PI / 2, 1], [1, 0, -Math.PI / 2, 1]].forEach(([x, z, ry, k]) => {
+      const w = k ? FLOOR_D : FLOOR_W, q = new THREE.Mesh(new THREE.PlaneGeometry(w, 10.55), m[k]); q.position.set(x * FLOOR_W / 2, 5.27, FLOOR_Z + z * FLOOR_D / 2); q.rotation.y = ry; q.receiveShadow = true; walls.add(q);
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, .15, .03), base); b.position.set(q.position.x, .075, q.position.z); b.rotation.y = ry; walls.add(b);   // 踢腳
+    });
+    scene.add(walls);
+  }
+  const base = new THREE.MeshStandardMaterial({ color: 0x59626a, roughness: .4, metalness: .1 });
+
+  // ---------- 後製 ----------
+  const VS = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }';
+  const HEAD = `
+    varying vec2 vUv; uniform sampler2D tDepth; uniform mat4 iProj, iView, proj, view; uniform vec2 px; uniform float nearZ, farZ;
+    float linZ(vec2 uv) { float z = texture2DLodEXT(tDepth, uv, 0.).x * 2. - 1.; return 2. * nearZ * farZ / (farZ + nearZ - z * (farZ - nearZ)); }
+    vec3 vPos(vec2 uv, float z) { vec4 p = iProj * vec4(uv * 2. - 1., 1., 1.); p.xyz /= p.w; return p.xyz / -p.z * z; }
+    uniform float frame; float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715))) + frame * .618034); }
+  `;
+  const U = { tDepth: { value: null }, iProj: { value: new THREE.Matrix4() }, iView: { value: new THREE.Matrix4() }, proj: { value: new THREE.Matrix4() }, view: { value: new THREE.Matrix4() },
+    px: { value: new THREE.Vector2() }, nearZ: { value: .25 }, farZ: { value: 900 }, tCol: { value: null }, tAO: { value: null }, tQ: { value: null }, tBloom: { value: null }, dir: { value: new THREE.Vector2() }, src: { value: null }, frame: { value: 0 }, pvp: { value: new THREE.Matrix4() }, tHist: { value: null }, keep: { value: 0 }, floorHalf: { value: new THREE.Vector2(FLOOR_W / 2, FLOOR_D / 2) } };
+  const P = fs => new THREE.ShaderMaterial({ uniforms: U, vertexShader: VS, fragmentShader: HEAD + fs, depthTest: false, depthWrite: false, toneMapped: false });
+  const pAO = P(`
+    void main() {
+      float z = linZ(vUv); if (z > farZ * .9) { gl_FragColor = vec4(1.); return; }
+      vec3 p = vPos(vUv, z), r = vPos(vUv + vec2(px.x, 0.), linZ(vUv + vec2(px.x, 0.))) - p, l = p - vPos(vUv - vec2(px.x, 0.), linZ(vUv - vec2(px.x, 0.)));
+      vec3 u = vPos(vUv + vec2(0., px.y), linZ(vUv + vec2(0., px.y))) - p, d = p - vPos(vUv - vec2(0., px.y), linZ(vUv - vec2(0., px.y)));
+      vec3 n = normalize(cross(abs(r.z) < abs(l.z) ? r : l, abs(u.z) < abs(d.z) ? u : d));
+      float R = clamp(.45 + z * .012, .45, 2.4), rs = min(R * proj[1][1] / z * .5, .22), a0 = ign(gl_FragCoord.xy) * 6.2832, s = 0.;
+      for (int i = 0; i < 18; i++) {
+        float k = (float(i) + .5) / 18., a = a0 + float(i) * 2.39996; vec2 uv = vUv + vec2(cos(a) * px.x / px.y, sin(a)) * rs * k;
+        vec3 v = vPos(uv, linZ(uv)) - p; float vv = dot(v, v), f = max(0., 1. - vv / (R * R));
+        s += f * max(0., dot(v, n) / sqrt(vv + 1e-5) - .06 - z * .0004);
+      }
+      gl_FragColor = vec4(vec3(clamp(1. - s / 18. * 2.1, 0., 1.)), 1.);
+    }`);
+  const pDown = P('uniform sampler2D src; uniform vec2 dir; void main() { vec3 c = vec3(0.); for (int i = -1; i <= 2; i++) for (int j = -1; j <= 2; j++) c += texture2D(src, vUv + (vec2(float(i), float(j)) - .5) * dir).rgb; gl_FragColor = vec4(c / 16., 1.); }');
+  const pBright = P('uniform sampler2D src; void main() { vec3 c = texture2D(src, vUv).rgb; float m = max(c.r, max(c.g, c.b)), s = m - min(c.r, min(c.g, c.b)); gl_FragColor = vec4(c * smoothstep(.8, 1., m) * (.3 + s), 1.); }');   // 主要是有顏色的燈，白色機台不要整片發光
+  const pBlur = P('uniform sampler2D src; uniform vec2 dir; void main() { vec3 c = vec3(0.); float w = 0.; for (int i = -6; i <= 6; i++) { float k = exp(-float(i * i) / 14.); c += texture2D(src, vUv + dir * float(i)).rgb * k; w += k; } gl_FragColor = vec4(c / w, 1.); }');
+  const pOut = P(`
+    uniform sampler2D tCol, tAO, tQ, tBloom; uniform vec2 floorHalf;
+    void main() {
+      float z = linZ(vUv); vec3 col = texture2D(tCol, vUv).rgb;
+      float ao = 0., w = 0.;                                                         // 接觸陰影：深度接近的才一起平均，邊緣不會糊掉
+      for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) { vec2 uv = vUv + vec2(float(i), float(j)) * px * 2.5; float k = exp(-abs(linZ(uv) - z) / (z * .012 + .01)) + 1e-4; ao += texture2D(tAO, uv).r * k; w += k; }
+      ao /= w;
+      vec3 vp = vPos(vUv, z), wp = (iView * vec4(vp, 1.)).xyz, cam = iView[3].xyz;
+      if (z < farZ * .5 && abs(wp.y) < .012 + z * z * 6e-7 && abs(wp.x) < floorHalf.x && abs(wp.z) < floorHalf.y) {   // 亮面地板：沿著反射方向找畫面上打到什麼
+        vec3 v = normalize(wp - cam), rd = normalize(vec3(v.x, -v.y, v.z) + (vec3(ign(gl_FragCoord.xy + 5.), ign(gl_FragCoord.xy + 31.), ign(gl_FragCoord.xy + 67.)) - .5) * .035); float t = .06, dt = .09, hit = 0.; vec2 huv = vec2(0.); float j0 = ign(gl_FragCoord.xy); t += dt * j0;
+        for (int i = 0; i < 44; i++) {
+          vec4 c = view * vec4(wp + rd * t, 1.); float rz = -c.z; vec4 s = proj * c; vec2 uv = s.xy / s.w * .5 + .5;
+          if (rz < nearZ || uv.x < 0. || uv.x > 1. || uv.y < 0. || uv.y > 1.) break;
+          float d = rz - linZ(uv);
+          if (d > .0 && d < dt * 1.6 + .12) {                                                // 打到了：在這一步裡再細找
+            float a = t - dt, b = t; for (int k = 0; k < 5; k++) { float m = (a + b) * .5; vec4 q = view * vec4(wp + rd * m, 1.), e = proj * q; if (-q.z > linZ(e.xy / e.w * .5 + .5)) b = m; else a = m; }
+            vec4 e = proj * (view * vec4(wp + rd * b, 1.)); huv = e.xy / e.w * .5 + .5; hit = b; break;
+          }
+          t += dt; dt *= 1.105;
+        }
+        float fr = .1 + .62 * pow(1. - abs(v.y), 2.2);
+        if (hit > 0.) {
+          vec2 e = smoothstep(vec2(0.), vec2(.08), huv) * smoothstep(vec2(0.), vec2(.08), 1. - huv);
+          vec3 rc = mix(texture2D(tCol, huv).rgb, texture2D(tQ, huv).rgb, clamp(hit * .5 + .25, 0., 1.));
+          col = mix(col, rc, fr * e.x * e.y * exp(-hit * .09));
+        }
+      }
+      col *= mix(1., ao, z < farZ * .9 ? .85 : 0.);
+      vec3 bl = texture2D(tBloom, vUv).rgb; col = 1. - (1. - col) * (1. - bl * .55);
+      gl_FragColor = vec4(col, 1.);
+    }`);
+  // TAA：上一張的結果照鏡頭移動量對回來，限制在這一張附近的顏色範圍內（車子在動也不會拖影），再跟這一張混合
+  const pTaa = P(`
+    uniform sampler2D src, tHist; uniform mat4 pvp; uniform float keep;
+    vec3 hist(vec2 uv) {                                                             // Catmull-Rom 取樣：一直疊也不會越來越糊
+      vec2 sz = 1. / px, p = uv * sz, c = floor(p - .5) + .5, f = p - c, w0 = f * (-.5 + f * (1. - .5 * f)), w1 = 1. + f * f * (-2.5 + 1.5 * f), w2 = f * (.5 + f * (2. - 1.5 * f)), w3 = f * f * (-.5 + .5 * f), w12 = w1 + w2;
+      vec2 a = (c - 1.) * px, b = (c + w2 / w12) * px, d = (c + 2.) * px; vec4 o = vec4(texture2D(tHist, vec2(b.x, a.y)).rgb, 1.) * w12.x * w0.y + vec4(texture2D(tHist, vec2(a.x, b.y)).rgb, 1.) * w0.x * w12.y
+        + vec4(texture2D(tHist, b).rgb, 1.) * w12.x * w12.y + vec4(texture2D(tHist, vec2(d.x, b.y)).rgb, 1.) * w3.x * w12.y + vec4(texture2D(tHist, vec2(b.x, d.y)).rgb, 1.) * w12.x * w3.y;
+      return max(o.rgb / o.a, 0.);
+    }
+    void main() {
+      vec3 c = texture2D(src, vUv).rgb, m = vec3(0.), q = vec3(0.); float z = 1e9;
+      for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) { vec2 uv = vUv + vec2(float(i), float(j)) * px; vec3 k = texture2D(src, uv).rgb; m += k; q += k * k; z = min(z, linZ(uv)); }
+      m /= 9.; vec3 sd = sqrt(max(q / 9. - m * m, 0.)) * 1.3 + .004;
+      vec4 h = pvp * (iView * vec4(vPos(vUv, z), 1.)); vec2 uv = h.xy / h.w * .5 + .5;
+      if (keep < .5 || h.w <= 0. || uv.x < 0. || uv.y < 0. || uv.x > 1. || uv.y > 1.) { gl_FragColor = vec4(c, 1.); return; }
+      float mv = length((uv - vUv) / px);
+      vec3 h0 = hist(uv), hc = clamp(h0, m - sd, m + sd), df = abs(h0 - hc);
+      float ch = smoothstep(.01, .07, max(df.r, max(df.g, df.b)));                    // 舊畫面跟現在差很多＝東西在動（車牌、名牌）：多用這一張，字才不會糊
+      gl_FragColor = vec4(mix(hc, c, max(mix(.07, .16, clamp(mv * .1, 0., 1.)), ch * .85)), 1.);
+    }`);
+  const pEnd = P(`
+    uniform sampler2D src;
+    void main() {
+      vec3 c = texture2D(src, vUv).rgb, n = (texture2D(src, vUv + vec2(px.x, 0.)).rgb + texture2D(src, vUv - vec2(px.x, 0.)).rgb + texture2D(src, vUv + vec2(0., px.y)).rgb + texture2D(src, vUv - vec2(0., px.y)).rgb) * .25;
+      c = clamp(c + (c - n) * .35, 0., 1.); c = mix(c, c * c * (3. - 2. * c), .28);                                            // 補回一點銳利
+      vec2 d = vUv - .5; c *= 1. - dot(d, d) * .22; c += (ign(gl_FragCoord.xy + 17.) - .5) / 255.;
+      gl_FragColor = vec4(c, 1.);
+    }`);
+  const fsq = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), pOut); fsq.frustumCulled = false;
+  const fsScene = new THREE.Scene(), fsCam = new THREE.Camera(); fsScene.add(fsq);
+  const pass = (m, to, src, dx = 0, dy = 0) => { fsq.material = m; U.src.value = src; U.dir.value.set(dx, dy); renderer.setRenderTarget(to); renderer.render(fsScene, fsCam); };
+  const _sz = new THREE.Vector2(), _vp = new THREE.Matrix4(), _pm = new THREE.Matrix4(); REALX.pvp = new THREE.Matrix4();
+  function targets() {
+    renderer.getSize(_sz); const pr = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(REALX.maxPx / Math.max(1, _sz.x * _sz.y)));
+    if (Math.abs(renderer.getPixelRatio() - pr) > .01) renderer.setPixelRatio(pr);
+    renderer.getDrawingBufferSize(_sz); const w = Math.max(8, _sz.x), h = Math.max(8, _sz.y), T = REALX.rt; if (T && T.w === w && T.h === h) return T;
+    if (T) T.all.forEach(r => { if (r.depthTexture) r.depthTexture.dispose(); r.dispose(); });
+    const main = new THREE.WebGLMultisampleRenderTarget(w, h, { format: THREE.RGBAFormat, stencilBuffer: true, encoding: THREE.sRGBEncoding }); main.samples = 4;
+    main.depthTexture = new THREE.DepthTexture(w, h, THREE.UnsignedInt248Type); main.depthTexture.format = THREE.DepthStencilFormat;
+    const R = k => new THREE.WebGLRenderTarget(Math.ceil(w / k), Math.ceil(h / k), { depthBuffer: false });
+    const N = { w, h, main, ao: R(2), q: R(4), b1: R(4), b2: R(4) }; const H = () => new THREE.WebGLRenderTarget(w, h, { depthBuffer: false, type: THREE.HalfFloatType });
+    N.cur = H(); N.past = [H(), H()]; N.all = [main, N.ao, N.q, N.b1, N.b2, N.cur, ...N.past]; REALX.keep = 0; return REALX.rt = N;
+  }
+  REALX.render = function () {
+    if (REALX.frame++ % 20 === 0) sweep();
+    const inside = walkOn && camera.position.y < 10.4; if (inside && !walls) { makeWalls(); sweep(); } if (walls) walls.visible = inside;
+    const T = targets(), w = T.w, h = T.h;
+    const fr = REALX.frame % 16, hal = (i, b) => { let f = 1, o = 0; while (i > 0) { f /= b; o += f * (i % b); i = Math.floor(i / b); } return o; };
+    const sc = sun.shadow.camera; sun.shadow.radius = Math.floor(REALX.soft * (sc.far - sc.near) * sun.shadow.mapSize.x / (sc.right - sc.left)) + fr / 16;
+    const pm = camera.projectionMatrix, e8 = pm.elements[8], e9 = pm.elements[9];
+    pm.elements[8] += (hal(fr + 1, 2) - .5) * 2 / w; pm.elements[9] += (hal(fr + 1, 3) - .5) * 2 / h;                            // 錯開不到一個像素
+    renderer.setRenderTarget(T.main); renderer.render(scene, camera);
+    _pm.copy(pm); _pm.elements[8] = e8; _pm.elements[9] = e9; _vp.multiplyMatrices(_pm, camera.matrixWorldInverse);   // 沒錯開的鏡頭：下一張對位用
+    const upd = renderer.shadowMap.needsUpdate; renderer.shadowMap.needsUpdate = false;
+    U.tDepth.value = T.main.depthTexture; U.proj.value.copy(camera.projectionMatrix); U.iProj.value.copy(camera.projectionMatrix).invert(); U.frame.value = fr;
+    U.view.value.copy(camera.matrixWorldInverse); U.iView.value.copy(camera.matrixWorld); U.nearZ.value = camera.near; U.farZ.value = camera.far; U.px.value.set(1 / w, 1 / h);
+    U.tCol.value = T.main.texture; U.tAO.value = T.ao.texture; U.tQ.value = T.q.texture; U.tBloom.value = T.b1.texture;
+    pass(pAO, T.ao, null); pass(pDown, T.q, T.main.texture, 1 / w, 1 / h);
+    pass(pBright, T.b1, T.q.texture); pass(pBlur, T.b2, T.b1.texture, 4 / w, 0); pass(pBlur, T.b1, T.b2.texture, 0, 4 / h);
+    pm.elements[8] = e8; pm.elements[9] = e9;
+    pass(pOut, T.cur, null);
+    const H0 = T.past[REALX.frame & 1], H1 = T.past[1 - (REALX.frame & 1)]; U.tHist.value = H0.texture; U.pvp.value.copy(REALX.pvp); U.keep.value = REALX.keep;
+    pass(pTaa, H1, T.cur.texture); pass(pEnd, null, H1.texture); REALX.pvp.copy(_vp); REALX.keep = 1; renderer.shadowMap.needsUpdate = upd;
+  };
+
+  // ---------- 開關 ----------
+  const BG = 0xaeb8bf;
+  const bgSet = c => { if (typeof WALK !== 'undefined' && walkOn) WALK.bg = c; else scene.background = c; };
+  function look() {                                                    // applyGfx、applyRealLight 會改回一般的燈光，改完再套一次
+    if (!REALX.env) REALX.env = makeEnv();
+    scene.environment = REALX.env; renderer.outputEncoding = THREE.sRGBEncoding; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = REALX.exposure;
+    hemi.intensity = REALX.hemi; sun.intensity = REALX.sun; sweep(); renderer.shadowMap.needsUpdate = true;
+  }
+  function setReal(on) {
+    if (on && !renderer.capabilities.isWebGL2) { if (typeof log === 'function') log('🖥 這台電腦的瀏覽器不支援 WebGL2，不能用「擬真」畫質，改用「高」'); on = false; }
+    if (on === REALX.on) { if (on) look(); return; }
+    REALX.on = on; const f = floor.material;
+    if (on) {
+      Object.assign(old, { map: f.map, metalness: f.metalness, bg: typeof WALK !== 'undefined' && walkOn ? WALK.bg : scene.background, fog: scene.fog.color.getHex() });
+      f.map = tile || (tile = makeTile()); f.metalness = 0; bgSet(new THREE.Color(BG)); scene.fog.color.setHex(BG); look();
+    } else {
+      sun.shadow.radius = 1; if (walls) walls.visible = false; f.map = old.map; f.metalness = old.metalness; bgSet(old.bg); scene.fog.color.setHex(old.fog); unsweep();
+      renderer.outputEncoding = THREE.LinearEncoding; renderer.setRenderTarget(null);
+      if (REALX.rt) { REALX.rt.all.forEach(r => { if (r.depthTexture) r.depthTexture.dispose(); r.dispose(); }); REALX.rt = null; }
+      applyRealLight(REAL.on);
+    }
+  }
+  const gfx0 = applyGfx, light0 = applyRealLight;
+  applyRealLight = function (on) { light0(on); if (REALX.on) { REALX.saved.forEach(s => { if (s.env !== undefined) s.env = on ? .25 : 1; }); mats(m => { if (m.isMeshStandardMaterial) m.envMapIntensity = REALX.envK; }); look(); } };   // eslint-disable-line no-global-assign
+  applyGfx = function (level, why) { const want = GFX.pref === 'real' && level === 'high'; if (!want) setReal(false); gfx0(level, why); if (want) setReal(true); else if (REAL.on) light0(true); };   // eslint-disable-line no-global-assign
+})();
 
 ;
 
@@ -4471,7 +4792,11 @@ function createVehicle(seg, d) {
   vehicles.push(v); placeVehicle(v); return v;
 }
 // 走行部（在軌道裡）和捲揚鼓（在盒子裡）平常看不到，只在透視模式才畫，省效能
-function setHiddenParts(v) { const d = !!v.lift && v.bogiesD; v.bogies.forEach(b => b.visible = !d && (xray || !!v.lift)); if (v.bogiesD) v.bogiesD.forEach(b => b.visible = !!d); v.drum.visible = xray; }
+//   fineTravel：用精細版走行部（跟「看軌道」教學同一個模型）：在維修區地面，或透視時離鏡頭近的幾台（main.js 每幀挑）
+let roofProto = null;
+const FINE_TRAVEL = { max: 8, dist: 30 };
+const fineTravel = v => (!!v.lift || (xray && !!v.fineNear)) && typeof OHTTravelDetail !== 'undefined';
+function setHiddenParts(v) { const d = fineTravel(v) && v.bogiesD; if (v.roofD) v.roofD.visible = xray && !!d; v.bogies.forEach(b => b.visible = !d && (xray || !!v.lift)); if (v.bogiesD) v.bogiesD.forEach(b => b.visible = !!d); v.drum.visible = xray; }
 function placeVehicle(v, detailed = true) {
   const pa = pathAhead(v, 0.6);
   const [x, z] = pointAlong(v, 0, pa), [x2, z2] = pointAlong(v, 0.05, pa);
@@ -4485,9 +4810,11 @@ function placeVehicle(v, detailed = true) {
   if (!detailed) return;                                             // 遠處只畫簡化外形，下面的細節不用算
   // 走行部：台車跟著自己所在位置的軌道方向轉，輪子依行走距離轉動
   const th = v.group.rotation.y, c = Math.cos(th), sn = Math.sin(th);
-  // 放到維修區地面的車：軌道上面是開的、人員直接看得到走行部，改用精細版（travel_detail.js，前面那組轉 180°、電控面朝內）
-  //   第一次用到才建、之後留著；升回軌道就換回簡化版
-  const useD = !!v.lift && typeof OHTTravelDetail !== 'undefined';
+  // 放到維修區地面的車、透視時離鏡頭近的車：看得到走行部，改用精細版（travel_detail.js，前面那組轉 180°、電控面朝內）
+  //   第一次用到才建、之後留著；其他時候換回簡化版
+  const useD = fineTravel(v);
+  if (useD && xray && !v.roofD) { if (!roofProto) { roofProto = new THREE.Group(); travelRoofParts(roofProto, { drop: 0 }); } v.roofD = roofProto.clone(); v.group.add(v.roofD); }   // 光學模組、集電器
+  if (v.roofD) v.roofD.visible = useD && xray;
   if (useD && !v.bogiesD) v.bogiesD = [.42, -.42].map(ox => { const b = OHTTravelDetail.create(ox, ox > 0 ? -1 : 1); b.traverse(o => { o.castShadow = true; }); v.group.add(b); return b; });
   const TMv = useD ? OHTTravelDetail : OHTTravelModel, list = useD ? v.bogiesD : v.bogies;
   if (useD) v.bogies.forEach(b => b.visible = false); else if (v.bogiesD) v.bogiesD.forEach(b => b.visible = false);
@@ -7349,7 +7676,7 @@ function updateUI() {
   $('active').textContent = jobs.filter(j => j.vehicle).length;
   $('foupTotal').textContent = ports.filter(p => p.foup).length + vehicles.filter(v => v.carry).length;
   const stbPorts = ports.filter(p => p.owner.type === 'stb'), used = stbPorts.filter(p => p.foup).length;
-  $('stbUse').textContent = `${used}/${stbPorts.length}（${(used / stbPorts.length * 100).toFixed(1)}%）`;
+  $('stbUse').textContent = `${used}/${stbPorts.length} · ${(used / stbPorts.length * 100).toFixed(1)}%`;
   const waitingStorage = ports.filter(p => p.owner.type === 'machine' && p.foup && p.foup.storageWaitingSince != null && !p.foup.job);
   const emptyStbs = stbPorts.filter(p => !p.foup).length, reservedStbs = stbPorts.filter(p => !p.foup && p.reserved).length;
   const longestStorage = waitingStorage.reduce((n,p) => Math.max(n, simTime - p.foup.storageWaitingSince), 0);
@@ -7438,8 +7765,8 @@ $('idleSlow').checked = IDLE.on;
 $('idleSlow').onchange = e => { IDLE.on = e.target.checked; IDLE.last = performance.now(); try { localStorage.setItem('ohtIdleSlow', IDLE.on ? '1' : '0'); } catch (er) {} };
 $('gfxLevel').onchange = e => {                                         // 畫質：記在這台電腦的瀏覽器裡，下次開也用同樣設定
   GFX.pref = e.target.value; try { localStorage.setItem('ohtGfx', GFX.pref); } catch (err) {}
-  const lv = GFX.pref === 'auto' ? (GFX.weak ? 'mid' : 'high') : GFX.pref;
-  applyGfx(lv, `🖥 畫質：${GFX.pref === 'auto' ? '自動（' + GFX_LEVELS[lv].name + '）' : GFX_LEVELS[lv].name}`);
+  const lv = GFX.pref === 'auto' ? (GFX.weak ? 'mid' : 'high') : GFX.pref === 'real' ? 'high' : GFX.pref;
+  applyGfx(lv, `🖥 畫質：${GFX.pref === 'auto' ? '自動（' + GFX_LEVELS[lv].name + '）' : REALX_NAME() || GFX_LEVELS[lv].name}`);
 };
 $('btnDispatchInfo').onclick = () => openInfoGroup('dispatch', DISPATCH_MODE === 'auto' ? 'auto' : 'dispatch');
 $('btnDirectInfo').onclick = () => openInfoGroup('flow');
@@ -7457,6 +7784,7 @@ $('alarmList').addEventListener('click', e => {
   updateUI();
 });
 $('alarmBanner').onclick = () => { if (alarms.length) { openAlarmCard(alarms[0]); focusAlarm(alarms[0]); } };
+const REALX_NAME = () => GFX.pref === 'real' ? '擬真' : '';
 // 右側面板分頁
 function showPanelTab(k) {
   document.querySelectorAll('.ptabs [data-pt]').forEach(b => b.classList.toggle('cur', b.dataset.pt === k));
@@ -7464,6 +7792,26 @@ function showPanelTab(k) {
 }
 document.querySelectorAll('.ptabs [data-pt]').forEach(b => b.onclick = () => showPanelTab(b.dataset.pt));
 showPanelTab('ov');
+// 收合面板（只留最上面一排按鈕）；直式小螢幕的面板在下面，抓上緣的橫條可以拉高、拉低
+function foldPanel(on, once) {                                             // once：只有這次，不記到下次
+  $('panel').classList.toggle('min', on); $('btnFold').textContent = on ? '展開' : '收合'; $('btnFold').setAttribute('aria-expanded', !on);
+  if (!once) try { localStorage.setItem('ohtPanelFold', on ? '1' : '0'); } catch (er) {}
+}
+// 直式小螢幕：面板會擋住操作箱，打開操作箱時先收起來
+['lftBox', 'lftTake'].forEach(id => $(id).addEventListener('click', () => { if (matchMedia('(max-width:720px) and (orientation:portrait)').matches) foldPanel(true, true); }));
+$('btnFold').onclick = () => foldPanel(!$('panel').classList.contains('min'));
+try { if (localStorage.getItem('ohtPanelFold') === '1') foldPanel(true); } catch (er) {}
+{
+  const g = $('sheetGrip'), p = $('panel'); let from = null;
+  g.onpointerdown = e => { from = { y: e.clientY, h: p.offsetHeight }; g.setPointerCapture(e.pointerId); };
+  g.onpointermove = e => {
+    if (!from) return; const h = from.h + from.y - e.clientY;
+    if (h < 110) { if (!p.classList.contains('min')) foldPanel(true); return; }   // 拉到底＝收合
+    if (p.classList.contains('min')) foldPanel(false);
+    p.style.setProperty('--sheet', Math.min(h, innerHeight * 0.88) + 'px');
+  };
+  g.onpointerup = g.onpointercancel = () => { from = null; };
+}
 $('btnPause').onclick = () => { paused = !paused; $('btnPause').textContent = paused ? '▶ 繼續' : '⏸ 暫停'; };
 $('btnView').onclick = () => { setFollow(null); resetView(); };
 $('speed').oninput = e => { speed = +e.target.value; $('speedVal').textContent = speed + 'x'; };
@@ -10488,31 +10836,9 @@ function createTravelDemo(root, opts = {}) {
     add(new T.Mesh(MODEL.near.shift, MODEL.mat), 0, UNIT_DY, 0);                            // 側移＋捲揚單元
     const grip = add(new T.Group(), 0, GRIP_REST, 0); grip.add(new T.Mesh(MODEL.near.grip, MODEL.mat));
     for (const k of [-1, 1]) { const f = new T.Mesh(VG.clawGeo, VG.clawMat); if (k < 0) f.rotation.y = Math.PI; grip.add(f); }
-    if (detail) roofParts(g);
+    if (detail) travelRoofParts(g, { own });
     scene.add(g); return g;
   }
-  // 精細版才加的車頂零件（座標是車廂本地；來源 OHT_Travel_Model_V31）：
-  //   集電器：工字形斷面，沿車頭方向擺在車頂上；光學模組：灰殼＋紅窗、套在 U 形鈑金罩裡，罩腳站在集電器頂面，
-  //   背面出線接到後面那組走行部的光纖放大器（接哪裡是推測）
-  function roofParts(g) {
-    const mk = (color, metalness, roughness) => { const m = new T.MeshStandardMaterial({ color, metalness, roughness }); own.push(m); return m; };
-    const colM = mk(0x202327, .35, .43), gm = mk(0x8d9296, .25, .5), fm = mk(0x50565b, .2, .5), lm = mk(0x15171a, .4, .4), rm = mk(0x8b101b, .2, .22), sm = mk(0xb8bec3, .7, .35), cm = mk(0x3c4146, .1, .6);
-    const L = .48, w = .23, n = .19, h = .085, t = .014, roofY = -.165;
-    const prof = new T.Shape(), pts = [[-w, 0], [w, 0], [w, t], [n, t], [n, h - t], [w, h - t], [w, h], [-w, h], [-w, h - t], [-n, h - t], [-n, t], [-w, t]];
-    prof.moveTo(...pts[0]); pts.slice(1).forEach(q => prof.lineTo(...q)); prof.closePath();
-    const cg = new T.ExtrudeGeometry(prof, { depth: L, bevelEnabled: false }); cg.rotateY(Math.PI / 2); cg.translate(-L / 2, roofY, 0); own.push(cg);
-    g.add(new T.Mesh(cg, colM));
-    const dy = .10;   // V31 裡光學模組的座標是以走行部為準、車廂往下 0.10，換成車廂本地要加回來
-    const part = (geo, m, x, y, z) => { own.push(geo); const o = new T.Mesh(geo, m); o.position.set(x, y + dy, z); g.add(o); return o; };
-    const bx = (a, b, c, m, x, y, z) => part(new T.BoxGeometry(a, b, c), m, x, y, z);
-    bx(.13, .12, .10, gm, 0, .015, .16); bx(.112, .085, .012, fm, 0, .015, .215); bx(.09, .065, .006, rm, 0, .015, .2235); bx(.004, .065, .007, fm, 0, .015, .2237);
-    part(new T.CylinderGeometry(.026, .026, .07, 24), lm, 0, -.08, .16); part(new T.CylinderGeometry(.03, .03, .022, 24), lm, 0, -.095, .16);
-    bx(.142, .004, .11, sm, 0, .077, .16);
-    for (const s of [-1, 1]) { bx(.004, .257, .11, sm, s * .069, -.0515, .16); bx(.03, .004, .11, sm, s * .082, -.178, .16); }
-    part(new T.TubeGeometry(new T.CatmullRomCurve3([[-.03, .02, .10], [-.03, .02, .072], [-.07, .035, .075], [-.11, .065, .11], [-.145, .062, .148], [-.17, .06, .151]].map(q => new T.Vector3(q[0], q[1] + dy, q[2]))), 40, .006, 8, false), cm, 0, -dy, 0);
-    part(new T.CylinderGeometry(.011, .011, .02, 16), lm, -.03, .02, .10).rotation.x = Math.PI / 2;
-  }
-
   // ---------- 路線播放 ----------
   let progress = 0, playing = false, last = 0, curvedRoute = true, raf = 0, handOverride = null, statusOverride = null, curView = 'iso', userHand = false, handRaf = 0;
   const prog = $('prog'), play = $('play');
@@ -10997,6 +11323,11 @@ function updateVisuals(t) {
     m.lights[0].emissiveIntensity = (!run && !wait) ? 0.9 : 0.05;
   }
   const cam = camera.position;
+  if (xray) {                                                          // 透視：離鏡頭最近的幾台（和跟隨中的車）走行部用精細版
+    const near = vehicles.map(v => [v === followed ? -1 : cam.distanceTo(v.group.position), v]).filter(q => q[0] < FINE_TRAVEL.dist).sort((a, b) => a[0] - b[0]).slice(0, FINE_TRAVEL.max);
+    for (const v of vehicles) v.fineNear = false;
+    for (const q of near) q[1].fineNear = true;
+  }
   vehicles.forEach((v, i) => {
     // 近的畫完整細節，遠的只畫簡化外形（被跟隨的車和透視模式一律完整）
     const near = xray || v === followed || cam.distanceTo(v.group.position) < GFX.lod;
@@ -11038,6 +11369,7 @@ let gfxFrame = 0, gfxLast = 0, fpsN = 0, fpsT = 0, fpsLow = 0;
 // 閒置時降速：15 秒沒有滑鼠、鍵盤、觸控 → 模擬執行中每秒 20 張、暫停中每秒 5 張；一有操作馬上恢復
 function idleFps(now) {
   if (!IDLE.on || now - IDLE.last < IDLE.ms) return 0;
+  if (GFX.pref === 'high' || GFX.pref === 'real') return 0;   // 自己選「高」「擬真」：不限制 FPS（上限就是螢幕的更新率）
   if (walkOn || TOUR.on || e84Demo) return 0;          // 導覽、人員視角、E84 動畫時不降
   return paused ? 5 : 20;
 }
@@ -11051,7 +11383,7 @@ function gfxTick(now) {
   if (renderer.shadowMap.needsUpdate) fitShadow();
   fpsN++; if (now - fpsT >= 1000) {
     GFX.fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now;
-    const el = document.getElementById('gfxFps'); if (el) el.textContent = `${GFX.fps} FPS（${GFX_LEVELS[GFX.level].name}${idleFps(now) ? '・閒置' : ''}）`;
+    const el = document.getElementById('gfxFps'); if (el) el.textContent = `${GFX.fps} FPS（${REALX.on ? '擬真' : GFX_LEVELS[GFX.level].name}${idleFps(now) ? '・閒置' : ''}）`;
     // 自動：開場 5 秒後，連續 4 秒低於 25 FPS 就降一級（只降不升，避免一直跳）
     if (GFX.pref === 'auto' && now > 5000 && GFX.level !== 'low' && !document.hidden && !idleFps(now) && GFX.fps < 25) {   // 閒置降速時不算卡
       if (++fpsLow >= 4) { fpsLow = 0; const nx = GFX.level === 'high' ? 'mid' : 'low'; applyGfx(nx, `🖥 畫面太卡（${GFX.fps} FPS），畫質自動降為「${GFX_LEVELS[nx].name}」`); }
@@ -11089,7 +11421,7 @@ function loop(now) {
     controls.update();
   }
   if (window.LIFTER && LIFTER.pre) LIFTER.pre(dt);                       // 拿在手上的 Lifter 操作箱跟著鏡頭（要在鏡頭動完之後）
-  renderer.render(scene, camera);
+  if (REALX.on) REALX.render(); else renderer.render(scene, camera);     // 擬真畫質多了後製（realistic.js）
   if (window.LIFTER && LIFTER.post) LIFTER.post();                      // Lifter 操作箱的觸控螢幕（CSS3D，疊在 3D 畫面上）
   uiT += dt; if (uiT > 0.25) { uiT = 0; updateUI(); }
 }

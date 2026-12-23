@@ -340,7 +340,11 @@ function createVehicle(seg, d) {
   vehicles.push(v); placeVehicle(v); return v;
 }
 // 走行部（在軌道裡）和捲揚鼓（在盒子裡）平常看不到，只在透視模式才畫，省效能
-function setHiddenParts(v) { const d = !!v.lift && v.bogiesD; v.bogies.forEach(b => b.visible = !d && (xray || !!v.lift)); if (v.bogiesD) v.bogiesD.forEach(b => b.visible = !!d); v.drum.visible = xray; }
+//   fineTravel：用精細版走行部（跟「看軌道」教學同一個模型）：在維修區地面，或透視時離鏡頭近的幾台（main.js 每幀挑）
+let roofProto = null;
+const FINE_TRAVEL = { max: 8, dist: 30 };
+const fineTravel = v => (!!v.lift || (xray && !!v.fineNear)) && typeof OHTTravelDetail !== 'undefined';
+function setHiddenParts(v) { const d = fineTravel(v) && v.bogiesD; if (v.roofD) v.roofD.visible = xray && !!d; v.bogies.forEach(b => b.visible = !d && (xray || !!v.lift)); if (v.bogiesD) v.bogiesD.forEach(b => b.visible = !!d); v.drum.visible = xray; }
 function placeVehicle(v, detailed = true) {
   const pa = pathAhead(v, 0.6);
   const [x, z] = pointAlong(v, 0, pa), [x2, z2] = pointAlong(v, 0.05, pa);
@@ -354,9 +358,11 @@ function placeVehicle(v, detailed = true) {
   if (!detailed) return;                                             // 遠處只畫簡化外形，下面的細節不用算
   // 走行部：台車跟著自己所在位置的軌道方向轉，輪子依行走距離轉動
   const th = v.group.rotation.y, c = Math.cos(th), sn = Math.sin(th);
-  // 放到維修區地面的車：軌道上面是開的、人員直接看得到走行部，改用精細版（travel_detail.js，前面那組轉 180°、電控面朝內）
-  //   第一次用到才建、之後留著；升回軌道就換回簡化版
-  const useD = !!v.lift && typeof OHTTravelDetail !== 'undefined';
+  // 放到維修區地面的車、透視時離鏡頭近的車：看得到走行部，改用精細版（travel_detail.js，前面那組轉 180°、電控面朝內）
+  //   第一次用到才建、之後留著；其他時候換回簡化版
+  const useD = fineTravel(v);
+  if (useD && xray && !v.roofD) { if (!roofProto) { roofProto = new THREE.Group(); travelRoofParts(roofProto, { drop: 0 }); } v.roofD = roofProto.clone(); v.group.add(v.roofD); }   // 光學模組、集電器
+  if (v.roofD) v.roofD.visible = useD && xray;
   if (useD && !v.bogiesD) v.bogiesD = [.42, -.42].map(ox => { const b = OHTTravelDetail.create(ox, ox > 0 ? -1 : 1); b.traverse(o => { o.castShadow = true; }); v.group.add(b); return b; });
   const TMv = useD ? OHTTravelDetail : OHTTravelModel, list = useD ? v.bogiesD : v.bogies;
   if (useD) v.bogies.forEach(b => b.visible = false); else if (v.bogiesD) v.bogiesD.forEach(b => b.visible = false);

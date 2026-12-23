@@ -16,7 +16,7 @@ function updateUI() {
   $('active').textContent = jobs.filter(j => j.vehicle).length;
   $('foupTotal').textContent = ports.filter(p => p.foup).length + vehicles.filter(v => v.carry).length;
   const stbPorts = ports.filter(p => p.owner.type === 'stb'), used = stbPorts.filter(p => p.foup).length;
-  $('stbUse').textContent = `${used}/${stbPorts.length}（${(used / stbPorts.length * 100).toFixed(1)}%）`;
+  $('stbUse').textContent = `${used}/${stbPorts.length} · ${(used / stbPorts.length * 100).toFixed(1)}%`;
   const waitingStorage = ports.filter(p => p.owner.type === 'machine' && p.foup && p.foup.storageWaitingSince != null && !p.foup.job);
   const emptyStbs = stbPorts.filter(p => !p.foup).length, reservedStbs = stbPorts.filter(p => !p.foup && p.reserved).length;
   const longestStorage = waitingStorage.reduce((n,p) => Math.max(n, simTime - p.foup.storageWaitingSince), 0);
@@ -105,8 +105,8 @@ $('idleSlow').checked = IDLE.on;
 $('idleSlow').onchange = e => { IDLE.on = e.target.checked; IDLE.last = performance.now(); try { localStorage.setItem('ohtIdleSlow', IDLE.on ? '1' : '0'); } catch (er) {} };
 $('gfxLevel').onchange = e => {                                         // 畫質：記在這台電腦的瀏覽器裡，下次開也用同樣設定
   GFX.pref = e.target.value; try { localStorage.setItem('ohtGfx', GFX.pref); } catch (err) {}
-  const lv = GFX.pref === 'auto' ? (GFX.weak ? 'mid' : 'high') : GFX.pref;
-  applyGfx(lv, `🖥 畫質：${GFX.pref === 'auto' ? '自動（' + GFX_LEVELS[lv].name + '）' : GFX_LEVELS[lv].name}`);
+  const lv = GFX.pref === 'auto' ? (GFX.weak ? 'mid' : 'high') : GFX.pref === 'real' ? 'high' : GFX.pref;
+  applyGfx(lv, `🖥 畫質：${GFX.pref === 'auto' ? '自動（' + GFX_LEVELS[lv].name + '）' : REALX_NAME() || GFX_LEVELS[lv].name}`);
 };
 $('btnDispatchInfo').onclick = () => openInfoGroup('dispatch', DISPATCH_MODE === 'auto' ? 'auto' : 'dispatch');
 $('btnDirectInfo').onclick = () => openInfoGroup('flow');
@@ -124,6 +124,7 @@ $('alarmList').addEventListener('click', e => {
   updateUI();
 });
 $('alarmBanner').onclick = () => { if (alarms.length) { openAlarmCard(alarms[0]); focusAlarm(alarms[0]); } };
+const REALX_NAME = () => GFX.pref === 'real' ? '擬真' : '';
 // 右側面板分頁
 function showPanelTab(k) {
   document.querySelectorAll('.ptabs [data-pt]').forEach(b => b.classList.toggle('cur', b.dataset.pt === k));
@@ -131,6 +132,26 @@ function showPanelTab(k) {
 }
 document.querySelectorAll('.ptabs [data-pt]').forEach(b => b.onclick = () => showPanelTab(b.dataset.pt));
 showPanelTab('ov');
+// 收合面板（只留最上面一排按鈕）；直式小螢幕的面板在下面，抓上緣的橫條可以拉高、拉低
+function foldPanel(on, once) {                                             // once：只有這次，不記到下次
+  $('panel').classList.toggle('min', on); $('btnFold').textContent = on ? '展開' : '收合'; $('btnFold').setAttribute('aria-expanded', !on);
+  if (!once) try { localStorage.setItem('ohtPanelFold', on ? '1' : '0'); } catch (er) {}
+}
+// 直式小螢幕：面板會擋住操作箱，打開操作箱時先收起來
+['lftBox', 'lftTake'].forEach(id => $(id).addEventListener('click', () => { if (matchMedia('(max-width:720px) and (orientation:portrait)').matches) foldPanel(true, true); }));
+$('btnFold').onclick = () => foldPanel(!$('panel').classList.contains('min'));
+try { if (localStorage.getItem('ohtPanelFold') === '1') foldPanel(true); } catch (er) {}
+{
+  const g = $('sheetGrip'), p = $('panel'); let from = null;
+  g.onpointerdown = e => { from = { y: e.clientY, h: p.offsetHeight }; g.setPointerCapture(e.pointerId); };
+  g.onpointermove = e => {
+    if (!from) return; const h = from.h + from.y - e.clientY;
+    if (h < 110) { if (!p.classList.contains('min')) foldPanel(true); return; }   // 拉到底＝收合
+    if (p.classList.contains('min')) foldPanel(false);
+    p.style.setProperty('--sheet', Math.min(h, innerHeight * 0.88) + 'px');
+  };
+  g.onpointerup = g.onpointercancel = () => { from = null; };
+}
 $('btnPause').onclick = () => { paused = !paused; $('btnPause').textContent = paused ? '▶ 繼續' : '⏸ 暫停'; };
 $('btnView').onclick = () => { setFollow(null); resetView(); };
 $('speed').oninput = e => { speed = +e.target.value; $('speedVal').textContent = speed + 'x'; };

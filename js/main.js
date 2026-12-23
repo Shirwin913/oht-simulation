@@ -32,6 +32,11 @@ function updateVisuals(t) {
     m.lights[0].emissiveIntensity = (!run && !wait) ? 0.9 : 0.05;
   }
   const cam = camera.position;
+  if (xray) {                                                          // 透視：離鏡頭最近的幾台（和跟隨中的車）走行部用精細版
+    const near = vehicles.map(v => [v === followed ? -1 : cam.distanceTo(v.group.position), v]).filter(q => q[0] < FINE_TRAVEL.dist).sort((a, b) => a[0] - b[0]).slice(0, FINE_TRAVEL.max);
+    for (const v of vehicles) v.fineNear = false;
+    for (const q of near) q[1].fineNear = true;
+  }
   vehicles.forEach((v, i) => {
     // 近的畫完整細節，遠的只畫簡化外形（被跟隨的車和透視模式一律完整）
     const near = xray || v === followed || cam.distanceTo(v.group.position) < GFX.lod;
@@ -73,6 +78,7 @@ let gfxFrame = 0, gfxLast = 0, fpsN = 0, fpsT = 0, fpsLow = 0;
 // 閒置時降速：15 秒沒有滑鼠、鍵盤、觸控 → 模擬執行中每秒 20 張、暫停中每秒 5 張；一有操作馬上恢復
 function idleFps(now) {
   if (!IDLE.on || now - IDLE.last < IDLE.ms) return 0;
+  if (GFX.pref === 'high' || GFX.pref === 'real') return 0;   // 自己選「高」「擬真」：不限制 FPS（上限就是螢幕的更新率）
   if (walkOn || TOUR.on || e84Demo) return 0;          // 導覽、人員視角、E84 動畫時不降
   return paused ? 5 : 20;
 }
@@ -86,7 +92,7 @@ function gfxTick(now) {
   if (renderer.shadowMap.needsUpdate) fitShadow();
   fpsN++; if (now - fpsT >= 1000) {
     GFX.fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now;
-    const el = document.getElementById('gfxFps'); if (el) el.textContent = `${GFX.fps} FPS（${GFX_LEVELS[GFX.level].name}${idleFps(now) ? '・閒置' : ''}）`;
+    const el = document.getElementById('gfxFps'); if (el) el.textContent = `${GFX.fps} FPS（${REALX.on ? '擬真' : GFX_LEVELS[GFX.level].name}${idleFps(now) ? '・閒置' : ''}）`;
     // 自動：開場 5 秒後，連續 4 秒低於 25 FPS 就降一級（只降不升，避免一直跳）
     if (GFX.pref === 'auto' && now > 5000 && GFX.level !== 'low' && !document.hidden && !idleFps(now) && GFX.fps < 25) {   // 閒置降速時不算卡
       if (++fpsLow >= 4) { fpsLow = 0; const nx = GFX.level === 'high' ? 'mid' : 'low'; applyGfx(nx, `🖥 畫面太卡（${GFX.fps} FPS），畫質自動降為「${GFX_LEVELS[nx].name}」`); }
@@ -124,7 +130,7 @@ function loop(now) {
     controls.update();
   }
   if (window.LIFTER && LIFTER.pre) LIFTER.pre(dt);                       // 拿在手上的 Lifter 操作箱跟著鏡頭（要在鏡頭動完之後）
-  renderer.render(scene, camera);
+  if (REALX.on) REALX.render(); else renderer.render(scene, camera);     // 擬真畫質多了後製（realistic.js）
   if (window.LIFTER && LIFTER.post) LIFTER.post();                      // Lifter 操作箱的觸控螢幕（CSS3D，疊在 3D 畫面上）
   uiT += dt; if (uiT > 0.25) { uiT = 0; updateUI(); }
 }

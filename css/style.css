@@ -4,7 +4,7 @@
 html,body { margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--fg);
   font-family: "PingFang TC","Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif; }
 #app { position:fixed; inset:0; }
-#panel { position:fixed; top:12px; right:12px; width:320px; max-height:calc(100vh - 24px); overflow:auto;
+#panel { position:fixed; top:12px; right:12px; width:320px; max-height:calc(100vh - 24px); display:flex; flex-direction:column; overflow:hidden;
   background:var(--panel); backdrop-filter:blur(8px); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
 h1 { font-size:17px; margin:0 0 2px; }
 .sub { color:var(--mut); font-size:12px; margin-bottom:12px; }
@@ -64,10 +64,6 @@ button.ok:hover { background:#166534; }
 #alarmCard ol { margin:2px 0; padding-left:20px; }
 #alarmCard .impact { margin:6px 0 0; padding:6px 8px 6px 22px; background:rgba(255,255,255,.04); border-radius:6px; color:#fde68a; }
 @media (max-width:720px) { #alarmCard { left:8px; right:8px; width:auto; top:56px; max-height:50vh; } }
-@media (max-width:720px) {
-  #panel { top:auto; bottom:8px; left:8px; right:8px; width:auto; max-height:44vh; }
-  #hint { display:none; }
-}
 /* 自動復歸 */
 .arec { margin:6px 0; padding:6px 8px; border-radius:6px; font-weight:600; }
 .arec.run { background:rgba(56,189,248,.15); color:#7dd3fc; border:1px solid rgba(56,189,248,.5); }
@@ -191,8 +187,9 @@ button.ok:hover { background:#166534; }
   background:rgba(8,47,73,.85); color:#a5f3fc; border:1px solid rgba(103,232,249,.6); pointer-events:none; }
 #commBadge.mesh { background:rgba(120,53,15,.88); color:#fde68a; border-color:rgba(251,191,36,.7); }
 /* ===== 右側面板：分頁整理 ===== */
-#panel .phead { display:flex; align-items:center; gap:6px; margin-bottom:8px; }
-#panel .phead h1 { flex:1; margin:0; font-size:16px; }
+#panel .phead { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:8px; }
+#panel .phead h1 { flex:1 0 60%; margin:0; font-size:16px; white-space:nowrap; }
+#panel .phead button { flex:1 1 auto; white-space:nowrap; } #panel .phead #btnFold { flex:0 0 auto; }
 #panel .phead button { padding:4px 8px; font-size:12px; }
 .stats.top4 { grid-template-columns:1fr 1fr; margin-bottom:8px; }
 .ptabs { display:grid; grid-template-columns:repeat(5,auto); gap:3px; margin:0 -2px 8px; border-bottom:1px solid var(--line); padding-bottom:6px; }
@@ -202,6 +199,40 @@ button.ok:hover { background:#166534; }
 .ptabs b { position:absolute; top:-6px; right:-4px; min-width:16px; height:16px; line-height:16px; border-radius:8px; background:#ef4444; color:#fff; font-size:10px; display:none; }
 .ptabs b.on { display:block; animation:hblink 1s infinite; }
 .ptab { display:none; } .ptab.cur { display:block; }
+/* 標題、四個數字、分頁鈕固定在上面，只有分頁內容捲動 */
+#panel > * { flex:none; }
+#panel > .ptab { flex:0 1 auto; min-height:0; overflow-y:auto; scrollbar-gutter:stable; margin-right:-12px; padding-right:4px; }
+#panel > .ptab, .live { scrollbar-width:thin; scrollbar-color:rgba(139,152,165,.5) transparent; }
+#panel.min > :not(.phead):not(#sheetGrip) { display:none; } #panel.min .phead { margin-bottom:0; }
+#panel .stat { min-width:0; } #panel .stat .v { font-size:15px; white-space:nowrap; }
+/* 會一直變的文字：高度固定，字變多就在這一塊裡面捲動，下面的按鈕不會跟著跳 */
+.live { height:var(--h,90px); overflow-y:auto; scrollbar-gutter:stable; font-size:12.5px; line-height:1.5; margin:6px 0; padding:5px 8px;
+  background:rgba(0,0,0,.22); border:1px solid var(--line); border-radius:6px; overflow-wrap:anywhere; }
+.live.msg { height:48px; color:#c3ccd5; } .live.msg:empty::before { content:'操作結果會顯示在這裡'; color:var(--mut); }
+.card .live.live { margin-bottom:6px; }
+.btn2 { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin:6px 0; }
+#panel .row .val { flex:none; white-space:nowrap; }
+.kv { display:flex; gap:8px; } .kv > b { flex:0 0 62px; color:var(--mut); font-weight:500; } .kv > span { min-width:0; }
+/* 小筆電、橫放的手機：面板窄一點、排緊一點，四個數字排成一排 */
+#sheetGrip { display:none; }
+@media (max-width:1000px), (max-height:640px) {
+  #panel { width:290px; padding:10px 12px; }
+  #panel .phead h1 { display:none; } #panel .phead { flex-wrap:nowrap; gap:4px; } #panel .phead button { padding:5px 4px; font-size:11.5px; }
+  .stats.top4 { grid-template-columns:repeat(4,1fr); gap:4px; }
+  .stats.top4 .stat { padding:4px 1px; text-align:center; } .stats.top4 .stat .k { font-size:10px; letter-spacing:-.4px; white-space:nowrap; } #panel .stats.top4 .stat .v { font-size:13px; }
+}
+/* 直式的手機、平板：面板放下面，上緣橫條可以拖 */
+@media (max-width:720px) and (orientation:portrait) {
+  #panel { top:auto; bottom:0; left:0; right:0; width:auto; height:var(--sheet,46vh); max-height:88vh; padding:0 12px 10px; border-radius:14px 14px 0 0; }
+  #panel.min { height:auto; }
+  #sheetGrip { display:block; height:22px; touch-action:none; cursor:ns-resize; }
+  #sheetGrip::before { content:''; display:block; width:44px; height:5px; margin:8px auto 0; border-radius:3px; background:rgba(255,255,255,.3); }
+  #panel > .ptab { flex:1 1 0; }
+  #lhmi.emb.emb:not(.hand) { left:8px; right:8px; bottom:80px; width:auto; min-width:0; }   /* Lifter 操作箱面板：放在收合後那排按鈕的上面 */
+  #panel .phead button, .ptabs button, #panel .alarmBtns button { min-height:36px; }
+  .stats.top4 .stat .k { font-size:11px; letter-spacing:0; }
+}
+@media (max-width:720px) { #hint { display:none; } }
 .ptab .sec:first-child { margin-top:2px; }
 .card { border:1px solid var(--line); border-radius:8px; padding:8px 10px; margin-bottom:10px; background:rgba(255,255,255,.03); }
 .card .ch { font-weight:700; font-size:13px; margin-bottom:6px; }
@@ -574,3 +605,4 @@ button.ok:hover { background:#166534; }
 #mtlHostHistory { max-height:160px; overflow:auto; padding-left:22px; font-size:12px; line-height:1.8; }
 #mtlHostHistory time { color:#8edbe7; }
 @media(max-width:760px) { #mtlAdmin { padding:6px; } .mtlHostColumns { grid-template-columns:1fr; } .mtlHostBody { padding:12px; } .mtlHostWindow header { padding:12px; } }
+#gfxFps { width: auto; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

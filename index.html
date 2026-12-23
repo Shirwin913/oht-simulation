@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>OHT 天車 3D 模擬</title>
-<link rel="stylesheet" href="css/style.css?v=d3d761eeb339">
+<link rel="stylesheet" href="css/style.css?v=01cf8415518a">
 </head>
 <body>
 <div id="app"></div>
@@ -14,7 +14,8 @@
 <div id="commBadge"></div>
 
 <div id="panel">
-  <div class="phead"><h1>OHT 天車模擬</h1><button id="btnPause" title="暫停／繼續">⏸ 暫停</button><button id="btnView" title="回到全廠視角">重設視角</button><button id="btnWalk" title="站在地上用人員的高度走路看">🚶 人員視角</button></div>
+  <div id="sheetGrip" title="上下拖曳調整高度"></div>
+  <div class="phead"><h1>OHT 天車模擬</h1><button id="btnFold" title="收合／展開這個面板" aria-expanded="true">收合</button><button id="btnPause" title="暫停／繼續">⏸ 暫停</button><button id="btnView" title="回到全廠視角">重設視角</button><button id="btnWalk" title="站在地上用人員的高度走路看">🚶 人員視角</button></div>
   <div class="stats top4">
     <div class="stat"><div class="k">模擬時間</div><div class="v" id="simTime">00:00:00</div></div>
     <div class="stat"><div class="k">每小時搬運量</div><div class="v" id="tph">–</div></div>
@@ -37,12 +38,12 @@
       <div class="stat"><div class="k">STB 儲格使用</div><div class="v" id="stbUse">–</div></div>
       <div class="stat"><div class="k">天車數</div><div class="v" id="vehTotal">0</div></div>
     </div>
-    <div class="card"><div class="ch">📦 儲位與機台出貨</div><div id="storageInfo"></div></div>
-    <div class="card"><div class="ch">Load Port 對接與晶圓</div><div class="row"><select id="processPort" aria-label="觀察 Load Port"></select><button id="processView">查看機台</button><button id="processMode" title="切換這個 Load Port 的 Auto／Manual 模式">Auto</button></div><div id="processInfo"></div></div>
+    <div class="card"><div class="ch">📦 儲位與機台出貨</div><div id="storageInfo" class="live" style="--h:102px"></div></div>
+    <div class="card"><div class="ch">Load Port 對接與晶圓</div><div class="row"><select id="processPort" aria-label="觀察 Load Port"></select><button id="processView">查看機台</button><button id="processMode" title="切換這個 Load Port 的 Auto／Manual 模式">Auto</button></div><div id="processInfo" class="live" style="--h:62px"></div></div>
     <div class="sec">天車狀態（點選可跟隨）</div>
     <div style="max-height:240px;overflow:auto"><table><tbody id="vehList"></tbody></table></div>
     <div class="sec">事件紀錄</div>
-    <div id="log"></div>
+    <div id="log" class="live" style="--h:220px"></div>
   </div>
 
   <!-- 設定：顯示、速度、天車數量 -->
@@ -50,11 +51,11 @@
     <div class="sec">顯示</div>
     <div class="row"><label style="flex:none;display:flex;align-items:center;gap:5px"><input type="checkbox" id="showLabels" checked>標籤</label>
       <label style="flex:none;display:flex;align-items:center;gap:5px"><input type="checkbox" id="xray">透視（看車殼裡面）</label></div>
-    <div class="row"><label for="gfxLevel">畫質</label><select id="gfxLevel"><option value="auto">自動</option><option value="high">高</option><option value="mid">標準</option><option value="low">省電</option></select><span class="val" id="gfxFps" style="min-width:110px">–</span></div>
-    <div class="mut">沒有獨立顯卡的電腦選「標準」或「省電」會比較順；「自動」會依顯示卡和實際順暢度自己調整。</div>
+    <div class="row"><label for="gfxLevel">畫質</label><select id="gfxLevel" style="flex:none"><option value="auto">自動</option><option value="real">擬真</option><option value="high">高</option><option value="mid">標準</option><option value="low">省電</option></select><span class="val" id="gfxFps" style="min-width:110px">–</span></div>
+    <div class="mut">沒有獨立顯卡的電腦選「標準」或「省電」會比較順；「自動」會依顯示卡和實際順暢度自己調整。「擬真」最像實物：有金屬質感、接觸陰影、地板倒影，要有獨立顯卡才順。</div>
     <div class="row"><label style="flex:none;display:flex;align-items:center;gap:5px"><input type="checkbox" id="realLight" checked>寫實光影（環境反射、電影色調）</label></div>
     <div class="row"><label style="flex:none;display:flex;align-items:center;gap:5px"><input type="checkbox" id="idleSlow" checked>閒置時降速（省 GPU）</label></div>
-    <div class="mut">15 秒沒動滑鼠／鍵盤：模擬執行中降到每秒 20 張畫面，暫停中降到每秒 5 張；一動滑鼠馬上恢復。</div>
+    <div class="mut">15 秒沒動滑鼠／鍵盤：模擬執行中降到每秒 20 張畫面，暫停中降到每秒 5 張；一動滑鼠馬上恢復。畫質選「高」或「擬真」時不降速。</div>
     <div class="sec">模擬參數</div>
     <div class="row"><label for="stbFill">開場儲格使用率</label><input type="number" id="stbFill" min="0" max="100" step="any" inputmode="decimal" list="stbFillPresets" aria-describedby="stbFillErr"><span class="unit">%</span><datalist id="stbFillPresets"><option value="40"></option><option value="70"></option><option value="90"></option><option value="98"></option><option value="99"></option><option value="100"></option></datalist><button id="applyStbFill">重新開始</button></div>
     <div class="fieldErr" id="stbFillErr" role="alert"></div>
@@ -82,12 +83,12 @@
     <div class="card"><div class="ch">📦 NTB 人員投取貨站</div>
       <div class="mut">每區一站，每站固定一座投貨、一座取貨；台面壓克力罩＋車窗式氣動門。平時升起封閉，允許投取貨時降入台體。取貨放到旁邊鐵架；投貨優先使用架上同類 FOUP。青色色標＝空盒。</div>
       <div class="row"><label for="ntbSelect">選擇站點</label><select id="ntbSelect"></select><button id="ntbView">查看站點</button></div>
-      <div id="ntbInfo"></div><div class="mut">投貨座（放貨進天車系統）</div><div class="alarmBtns"><button id="ntbOpen">開門允許投貨</button><button id="ntbClose">結束投貨／升門</button><button id="ntbEmpty">投入空 FOUP</button><button id="ntbLoaded">投入有貨 FOUP</button></div><div class="mut">取貨座（從天車系統取貨）</div><div class="alarmBtns"><button id="ntbExport">叫空 FOUP 出庫</button><button id="ntbTake">人員取走</button></div><div id="ntbMessage" role="status"></div>
+      <div id="ntbInfo" class="live" style="--h:142px"></div><div class="mut">投貨座（放貨進天車系統）</div><div class="alarmBtns"><button id="ntbOpen">開門允許投貨</button><button id="ntbClose">結束投貨／升門</button><button id="ntbEmpty">投入空 FOUP</button><button id="ntbLoaded">投入有貨 FOUP</button></div><div class="mut">取貨座（從天車系統取貨）</div><div class="alarmBtns"><button id="ntbExport">叫空 FOUP 出庫</button><button id="ntbTake">人員取走</button></div><div id="ntbMessage" class="live msg" role="status"></div>
     </div>
     <div class="card"><div class="ch">🛗 跨樓層 Lifter（LFT01）</div>
       <div class="mut">A→C 連接線西側的橢圓形迴轉支線上（從南端迴轉進來、北端迴轉接回連接線，取放貨不擋主線）。6F 的 C1：天車放貨 → 送上 8F；8F 送下來的貨到 6F 的 B1 → 派天車取走（取放都做 E84 交握）。</div>
-      <div class="row"><button id="lftView">查看 Lifter</button><button id="lftBox" title="用人員視角站到 6F 操作箱前，直接點觸控螢幕操作這座 Lifter">🚶 操作箱</button><button id="lftTake" title="不用走過去，在目前的視角（俯瞰也可以）直接把操作箱拿在手上">✋ 拿操作箱</button><button id="lftDetail" title="在新分頁開 lifter.html：完整 5 層樓、逐步說明">詳細示意</button></div>
-      <div id="lftInfo"></div>
+      <div class="btn2"><button id="lftView">查看 Lifter</button><button id="lftBox" title="用人員視角站到 6F 操作箱前，直接點觸控螢幕操作這座 Lifter">🚶 操作箱</button><button id="lftTake" title="不用走過去，在目前的視角（俯瞰也可以）直接把操作箱拿在手上">✋ 拿操作箱</button><button id="lftDetail" title="在新分頁開 lifter.html：完整 5 層樓、逐步說明">詳細示意</button></div>
+      <div id="lftInfo" class="live" style="--h:144px"></div>
       <div class="alarmBtns"><button id="lftOut">叫一個 FOUP 送上 8F</button><button id="lftIn">從 8F 送一個下來</button></div>
       <div class="row"><label style="flex:auto;display:flex;align-items:center;gap:6px"><input type="checkbox" id="lftAuto" checked>自動叫貨（隨機間隔）</label></div>
       <div class="row"><label>送上 8F 平均</label><input type="range" id="lftOutEvery" min="20" max="300" step="10" value="80"><span class="val" id="lftOutEveryVal">80 秒</span></div>
@@ -95,7 +96,7 @@
       <div class="row"><label style="flex:auto;display:flex;align-items:center;gap:6px" title="搬送指令大量湧入、上層來不及接貨：6F 平台 9 個位置會慢慢塞滿，天車吊著貨在 C1 上方等。關掉就會開始消化"><input type="checkbox" id="lftJam">🚧 塞車情境（指令太多，平台塞滿）</label></div>
       <div class="row"><label>塞車時上層接走</label><input type="range" id="lftUpEvery" min="20" max="300" step="10" value="60"><span class="val" id="lftUpEveryVal">60 秒</span></div>
       <div class="row"><label style="flex:auto;display:flex;align-items:center;gap:6px"><input type="checkbox" id="lifterSee">井道透明（看得到裡面的車廂；實際設備是實心外板）</label></div>
-      <div id="lftMessage" role="status"></div>
+      <div id="lftMessage" class="live msg" role="status"></div>
     </div>
     <div class="card priBox"><div class="ch">🔥 優先級與路權</div><div id="priInfo" class="mut"></div>
       <div class="alarmBtns one"><button id="btnHot">插一筆特急</button></div></div>
@@ -106,7 +107,7 @@
       <div class="row"><label>閘道器上限</label><input type="range" id="gwCap" min="4" max="40" step="1" value="14"><span class="val" id="gwCapVal">14 台</span></div>
       <div class="row"><label>每車轉送上限</label><input type="range" id="relayCap" min="1" max="30" step="1" value="10"><span class="val" id="relayCapVal">10 台</span></div>
       <div class="row"><label style="flex:auto;display:flex;align-items:center;gap:6px"><input type="checkbox" id="showComm">顯示無線網路（範圍、天車連線）</label></div>
-      <div id="commInfo" class="mut"></div></div>
+      <div id="commInfo" class="mut live" style="--h:118px"></div></div>
     <div class="card benchBox"><div class="ch">📊 比較實驗</div>
       <div class="mut" style="margin-bottom:6px">用同一組亂數，把下面勾的組合各跑一次（背景快轉、不畫畫面），最後出一張比較表。</div>
       <div class="row"><label>情境</label><select id="bScen" style="flex:1">
@@ -119,8 +120,8 @@
         <label><input type="checkbox" id="bCombo0" checked>固定 AP＋中央派車</label><label><input type="checkbox" id="bCombo1" checked>固定 AP＋自主接任務</label>
         <label><input type="checkbox" id="bCombo2" checked>Mesh＋中央派車</label><label><input type="checkbox" id="bCombo3" checked>Mesh＋自主接任務</label></div>
       <div class="alarmBtns three"><button id="bStart" class="ok">開始比較</button><button id="bCancel">取消</button><button id="bShow">看上次結果</button></div>
-      <div id="bProg" class="mut"></div></div>
-    <div class="card maintBox"><div class="ch">🔧 車輛維修區（捲揚機 × 2）</div><div id="maintInfo" class="mut">空閒</div><button id="btnMtlAdmin" style="width:100%;margin:6px 0">OHTC 電腦端・MTL 管理</button>
+      <div id="bProg" class="mut live msg"></div></div>
+    <div class="card maintBox"><div class="ch">🔧 車輛維修區（捲揚機 × 2）</div><div id="maintInfo" class="mut live" style="--h:80px">空閒</div><button id="btnMtlAdmin" style="width:100%;margin:6px 0">OHTC 電腦端・MTL 管理</button>
       <div class="alarmBtns three"><button id="btnPm">天車送保養</button><button id="btnMaintView">看維修區 1</button><button id="btnMaintView2">看維修區 2</button></div>
       <div class="alarmBtns" style="grid-template-columns:1fr 1fr;margin-top:6px"><button id="btnMtlWalk1">🚶 人員視角：維修區 1 控制箱</button><button id="btnMtlWalk2">🚶 人員視角：維修區 2 控制箱</button></div></div>
   </div>
@@ -196,6 +197,7 @@
   'lifter3d.js',
   'factory.js',
   'detail.js',
+  'realistic.js',
   'foup.js',
   'process.js',
   'vehicle.js',
@@ -223,7 +225,7 @@
   ];
   var dev = location.protocol === 'file:' || /[?&]dev\b/.test(location.search), t = Date.now();
   if (dev) files.forEach(function (f) { document.write('<script src="js/' + f + '?t=' + t + '"><\/script>'); });
-  else document.write('<script src="js/app.bundle.js?v=50537859b4aa"><\/script>');
+  else document.write('<script src="js/app.bundle.js?v=c1d253b5f578"><\/script>');
 })();
 </script>
 </body>

@@ -229,11 +229,13 @@ function updateLifterUI() {
   const held = pi && pi.err ? `<b style="color:#f87171">異常 ${pi.err}</b>` : md === 'manual' || pi && pi.mode === 'manual' ? '<b style="color:#fbbf24">操作箱手動操作中（自動搬送暫停）</b>' : md === 'stop' ? '<b style="color:#fbbf24">操作箱已按 STOP（自動搬送暫停）</b>' : '';
   const act = held ? held + (L.f ? `，${L.f.id} 還在 Lifter 裡` : '') : L.owner.down ? '停機中' : L.mode === 'out' ? `把 ${L.f ? L.f.id : 'FOUP'} 送上 8F` : L.mode === 'in' ? `把 ${L.f ? L.f.id : 'FOUP'} 從 8F 送下來` : '待命';
   const n = lifterOnDeck(L), wait = vehicles.filter(v => v.state === 'e84' && v.op === 'drop' && v.job && v.job.to === L.out && lifterPortBusy(L.out)).length;
-  el.innerHTML = `<div><b>狀態</b>：${act} · 車廂${cage}</div>`
-    + `<div><b>${L.out.name}（送上樓）</b>：${lifterPortText(L.out)}</div>`
-    + `<div><b>${L.in.name}（從樓上下來）</b>：${lifterPortText(L.in)}</div>`
-    + `<div><b>6F 平台</b>：${n >= 9 ? '<b style="color:#f87171">滿了 9／9</b>' : `${n}／9 個位置有貨`}${wait ? ' · 天車吊著貨在 C1 上方等' : ''}</div>`
-    + `<div class="mut">累計送上 8F ${L.sent} 個／從 8F 收到 ${L.recv} 個${LFT.jam ? ' · 塞車情境中' : LFT.auto ? ` · 下次自動：送上約 ${Math.max(0, L.outT).toFixed(0)} 秒、下來約 ${Math.max(0, L.inT).toFixed(0)} 秒後` : ' · 自動叫貨已關閉'}</div>`;
+  // 每列固定一個項目；整塊高度固定，字變多就在裡面捲動（css 的 .live）
+  const kv = (k, v) => `<div class="kv"><b>${k}</b><span>${v}</span></div>`;
+  el.innerHTML = kv('狀態', act) + kv('車廂', cage)
+    + kv('C1 送上樓', lifterPortText(L.out)) + kv('B1 下來', lifterPortText(L.in))
+    + kv('6F 平台', (n >= 9 ? '<b style="color:#f87171">滿了 9／9</b>' : `${n}／9 個位置有貨`) + (wait ? ' · 天車吊著貨在等' : ''))
+    + kv('累計', `送上 ${L.sent} 個／下來 ${L.recv} 個`)
+    + kv('下次自動', LFT.jam ? '塞車情境中' : LFT.auto ? `送上 ${Math.max(0, L.outT).toFixed(0)} 秒後、下來 ${Math.max(0, L.inT).toFixed(0)} 秒後` : '自動叫貨已關閉');
 }
 {
   const $l = id => document.getElementById(id);

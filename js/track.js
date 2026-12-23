@@ -4,7 +4,7 @@
 //   直線段鋁色、彎道段淺綠色；頂板下方有非接觸供電線；外側有溝槽
 // 軌道頂面是一大片平面：反光太強時，「高」畫質的環境反射會把天花板燈條照成一塊一塊的亮斑（彎道最明顯），所以霧一點、反射弱一點
 const RAIL_LOOK = { metalness: 0.45, roughness: 0.7, envMapIntensity: 0.2 };
-const railMat = mat(0xffffff, RAIL_LOOK);
+const railMat = mat(0xffffff, RAIL_LOOK); railMat.userData.even = true;   // even：擬真畫質時表面保持平整（realistic.js）
 const TRACK_XRAY_MATERIALS=[railMat];
 // ---------- 分岔／匯流處（照現場：分岔、匯流和彎道是一整片白色的板件，直軌是鋁擠型，兩者斷面一樣大）----------
 // 每個分岔／匯流點，算出相連的各段從節點開始「跟其他路線還疊在一起」的長度 J；這段範圍叫「交會段」：
@@ -160,11 +160,12 @@ const inJunctionRun = (sg, d) => (junctionRuns.get(sg.id) || []).some(([a, b]) =
       const m = new THREE.Mesh(g, material); m.renderOrder = 1; m.castShadow = cast; m.frustumCulled = false; scene.add(m);
     };
     const rect = (cx, cy, hx, hy) => [[cx - hx, cy + hy], [cx + hx, cy + hy], [cx + hx, cy - hy], [cx - hx, cy - hy]];
-    sweepMesh(PROF, mat(0xf1eee6, RAIL_LOOK), true);                                     // 白色板件本體（彎道、分岔、匯流）
+    const plateMat = mat(0xf1eee6, RAIL_LOOK); plateMat.userData.even = true;
+    sweepMesh(PROF, plateMat, true);                                     // 白色板件本體（彎道、分岔、匯流）
     sweepMesh(rect(0, 0.274, 0.025, 0.01), mat(0x1b1f24, { roughness: 0.8 }), false, { offset: false });   // 供電線（藏在頂板下面 2 cm：不能也往鏡頭拉，不然遠一點看會透出頂板，變成一條黑線）
   }
   const N = samples.length;
-  const grooveMat = mat(0x8a939b, { metalness: 0.5 }); grooveMat.userData.fineDetail = true;   // 外側溝槽：只在「高」畫質畫（scene.js applyGfx；遠看看不出來，卻有幾十萬個三角形）
+  const grooveMat = mat(0x8a939b, { metalness: 0.5 }); grooveMat.userData.fineDetail = true; grooveMat.userData.even = true; TRACK_XRAY_MATERIALS.push(grooveMat);   // 外側溝槽：只在「高」畫質畫（scene.js applyGfx；遠看看不出來，卻有幾十萬個三角形）
   const parts = [ // [幾何, y 偏移, 側向偏移, 是否套用軌道顏色, 材質]
     [new THREE.BoxGeometry(1, 0.018, 0.62), 0.293, 0, true],       // 頂板
     [new THREE.BoxGeometry(1, 0.452, 0.023), 0.076, 0.2985, true],      // 側壁（內面 ±0.287，外面 ±0.31）
@@ -210,7 +211,7 @@ const inJunctionRun = (sg, d) => (junctionRuns.get(sg.id) || []).some(([a, b]) =
     return (x, z) => { const i = Math.floor(x / r), j = Math.floor(z / r);
       for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const [px, pz] of cell.get(key(i + a, j + b)) || []) if (Math.hypot(px - x, pz - z) < r) return false;
       const k = key(i, j); if (!cell.has(k)) cell.set(k, []); cell.get(k).push([x, z]); return true; }; };
-  const placeInst = (geo, material, list) => {
+  const placeInst = (geo, material, list) => { material.userData.even = true;
     const im = new THREE.InstancedMesh(geo, material, list.length); im.castShadow = true; im.frustumCulled = false;
     list.forEach(([x, y, z, ang, sy], i) => { d.position.set(x, y, z); d.rotation.set(0, ang, 0); d.scale.set(1, sy || 1, 1); d.updateMatrix(); im.setMatrixAt(i, d.matrix); });
     scene.add(im);

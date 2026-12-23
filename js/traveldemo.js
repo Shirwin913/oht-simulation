@@ -147,31 +147,9 @@ function createTravelDemo(root, opts = {}) {
     add(new T.Mesh(MODEL.near.shift, MODEL.mat), 0, UNIT_DY, 0);                            // 側移＋捲揚單元
     const grip = add(new T.Group(), 0, GRIP_REST, 0); grip.add(new T.Mesh(MODEL.near.grip, MODEL.mat));
     for (const k of [-1, 1]) { const f = new T.Mesh(VG.clawGeo, VG.clawMat); if (k < 0) f.rotation.y = Math.PI; grip.add(f); }
-    if (detail) roofParts(g);
+    if (detail) travelRoofParts(g, { own });
     scene.add(g); return g;
   }
-  // 精細版才加的車頂零件（座標是車廂本地；來源 OHT_Travel_Model_V31）：
-  //   集電器：工字形斷面，沿車頭方向擺在車頂上；光學模組：灰殼＋紅窗、套在 U 形鈑金罩裡，罩腳站在集電器頂面，
-  //   背面出線接到後面那組走行部的光纖放大器（接哪裡是推測）
-  function roofParts(g) {
-    const mk = (color, metalness, roughness) => { const m = new T.MeshStandardMaterial({ color, metalness, roughness }); own.push(m); return m; };
-    const colM = mk(0x202327, .35, .43), gm = mk(0x8d9296, .25, .5), fm = mk(0x50565b, .2, .5), lm = mk(0x15171a, .4, .4), rm = mk(0x8b101b, .2, .22), sm = mk(0xb8bec3, .7, .35), cm = mk(0x3c4146, .1, .6);
-    const L = .48, w = .23, n = .19, h = .085, t = .014, roofY = -.165;
-    const prof = new T.Shape(), pts = [[-w, 0], [w, 0], [w, t], [n, t], [n, h - t], [w, h - t], [w, h], [-w, h], [-w, h - t], [-n, h - t], [-n, t], [-w, t]];
-    prof.moveTo(...pts[0]); pts.slice(1).forEach(q => prof.lineTo(...q)); prof.closePath();
-    const cg = new T.ExtrudeGeometry(prof, { depth: L, bevelEnabled: false }); cg.rotateY(Math.PI / 2); cg.translate(-L / 2, roofY, 0); own.push(cg);
-    g.add(new T.Mesh(cg, colM));
-    const dy = .10;   // V31 裡光學模組的座標是以走行部為準、車廂往下 0.10，換成車廂本地要加回來
-    const part = (geo, m, x, y, z) => { own.push(geo); const o = new T.Mesh(geo, m); o.position.set(x, y + dy, z); g.add(o); return o; };
-    const bx = (a, b, c, m, x, y, z) => part(new T.BoxGeometry(a, b, c), m, x, y, z);
-    bx(.13, .12, .10, gm, 0, .015, .16); bx(.112, .085, .012, fm, 0, .015, .215); bx(.09, .065, .006, rm, 0, .015, .2235); bx(.004, .065, .007, fm, 0, .015, .2237);
-    part(new T.CylinderGeometry(.026, .026, .07, 24), lm, 0, -.08, .16); part(new T.CylinderGeometry(.03, .03, .022, 24), lm, 0, -.095, .16);
-    bx(.142, .004, .11, sm, 0, .077, .16);
-    for (const s of [-1, 1]) { bx(.004, .257, .11, sm, s * .069, -.0515, .16); bx(.03, .004, .11, sm, s * .082, -.178, .16); }
-    part(new T.TubeGeometry(new T.CatmullRomCurve3([[-.03, .02, .10], [-.03, .02, .072], [-.07, .035, .075], [-.11, .065, .11], [-.145, .062, .148], [-.17, .06, .151]].map(q => new T.Vector3(q[0], q[1] + dy, q[2]))), 40, .006, 8, false), cm, 0, -dy, 0);
-    part(new T.CylinderGeometry(.011, .011, .02, 16), lm, -.03, .02, .10).rotation.x = Math.PI / 2;
-  }
-
   // ---------- 路線播放 ----------
   let progress = 0, playing = false, last = 0, curvedRoute = true, raf = 0, handOverride = null, statusOverride = null, curView = 'iso', userHand = false, handRaf = 0;
   const prog = $('prog'), play = $('play');

@@ -15,7 +15,7 @@ const GFX_LEVELS = {
 };
 const GFX = (() => {
   let pref = 'auto'; try { pref = localStorage.getItem('ohtGfx') || 'auto'; } catch (e) {}
-  if (pref !== 'auto' && !GFX_LEVELS[pref]) pref = 'auto';
+  if (pref !== 'auto' && pref !== 'real' && !GFX_LEVELS[pref]) pref = 'auto';
   let gpu = '', weak = false;
   if (!BENCH) try {
     const gl = document.createElement('canvas').getContext('webgl'), ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
@@ -24,7 +24,8 @@ const GFX = (() => {
       && !/RTX|GTX|Quadro|Radeon RX|Radeon Pro|Arc\(TM\) A|Arc A/i.test(gpu);
     const lc = gl && gl.getExtension('WEBGL_lose_context'); if (lc) lc.loseContext();
   } catch (e) {}
-  return { pref, gpu, weak, level: pref === 'auto' ? (weak ? 'mid' : 'high') : pref, lod: 45, fps: 0, drops: 0 };
+  return { pref, gpu, weak, level: pref === 'auto' ? (weak ? 'mid' : 'high') : pref === 'real' ? 'high' : pref,   // real＝「高」再加上擬真（realistic.js）
+    lod: 45, fps: 0, drops: 0 };
 })();
 // 比較實驗（背景執行）不需要畫面：用一個什麼都不畫的假 renderer，省掉 WebGL
 const renderer = BENCH ? { domElement: document.createElement('canvas'), setPixelRatio() {}, setSize() {}, render() {}, shadowMap: {}, capabilities: { getMaxAnisotropy: () => 1 } }

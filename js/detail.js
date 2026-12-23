@@ -168,7 +168,7 @@ function setLpDoor(p, open) {
   // 接板只在直軌（鋁擠型一段一段接起來）；彎道、分岔、匯流是一整片板件，沒有接板。
   // 接板貼在軌道兩側外面，不能橫穿過槽底的縫（不然從下面看會有一片板子卡在縫裡）
   segs.forEach(sg => { for (let s = 1.5; s < sg.len - 0.2; s += 3) { if (onLifter(sg, s, LIFT_HALF + 0.6) || sg.curveAt(s) || inJunctionRun(sg, s - .4) || inJunctionRun(sg, s + .4)) continue; const f = frameAt(sg, s); if (!joints.some(j => Math.hypot(j.x - f.x, j.z - f.z) < 1.2)) joints.push(f); } });   // 兩段軌道疊在一起的地方不要重複放
-  const jGeo = new THREE.BoxGeometry(0.035, 0.452, 0.012), jMat = mat(0x9aa4ad, { metalness: 0.6, roughness: 0.35 });
+  const jGeo = new THREE.BoxGeometry(0.012, 0.452, 0.012), jMat = mat(0xc3cad0, RAIL_LOOK); jMat.userData.even = true; TRACK_XRAY_MATERIALS.push(jMat);   // 跟軌道差不多的顏色，只留一條細縫
   const jim = new THREE.InstancedMesh(jGeo, jMat, joints.length * 2), o3 = new THREE.Object3D();
   joints.forEach((f, i) => [-1, 1].forEach((sd, k) => { o3.position.set(f.x + sd * .316 * f.nx, H + .076, f.z + sd * .316 * f.nz); o3.rotation.set(0, f.th, 0); o3.updateMatrix(); jim.setMatrixAt(i * 2 + k, o3.matrix); }));
   jim.castShadow = true; jim.frustumCulled = false; scene.add(jim);
