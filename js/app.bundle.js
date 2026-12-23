@@ -3150,7 +3150,7 @@ function makeNtb(seg, dc, zone) {
       const lx = i ? NTB_LX : -NTB_LX;
       const door = new THREE.Group(); door.position.set(lx,0,LC_Z-.035); vg.add(door);
       const pane = new THREE.Mesh(new THREE.BoxGeometry(.74,.86,.02), acrylicG); pane.position.set(0,1.46,0); door.add(pane);
-      [[0,1.895,.76,.035],[0,1.035,.76,.03]].forEach(([x,y,w,h]) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w,h,.035), doorFrame); b.position.set(x,y,0); door.add(b); });   // 窗框上下緣
+      [[0,1.895,.76,.035],[0,1.0175,.76,.065]].forEach(([x,y,w,h]) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w,h,.035), doorFrame); b.position.set(x,y,0); door.add(b); });   // 窗框上下緣；下緣伸到台面（0.988～0.997）以下一點，關門時才不會留縫
       [-.375,.375].forEach(x => { const b = new THREE.Mesh(new THREE.BoxGeometry(.02,.86,.03), doorFrame); b.position.set(x,1.46,0); door.add(b); });
       p.gate = 0; p.gateAccess = false; p.gateMesh = door;
     });
@@ -3538,6 +3538,47 @@ const FINE_LOOK = { hemi: 0.45, sun: 0.85 };
 
 ;
 
+// ===== walklight.js =====
+// walklight.js — 人員視角的燈光：黃光區、白光區（要在 realistic.js、walk.js 之前載入）
+//   A 區（有微影 LITHO 機台）做成黃光區：真的黃光室是燈本身就沒有藍光，所以整區只有黃光，白色的東西看起來都是黃的、藍色的會變暗。
+//   做法：不另外加黃色的燈，而是在 shader 裡依「這一點在哪一區」把收到的光換成那一區燈具的顏色；螢幕、指示燈自己發光，不受影響。兩區交界的光會互相漏過去幾公尺，所以是漸變
+const YELLOW_ZONE = 'A';
+const WLIT = { x: 4, dx: 6, z: 3, dz: 4.8, w: 2.4, d: 0.3, y: 10.5 };      // 燈具排列：離地板邊緣、間距、長寬、高度（realistic.js 的地板倒影也用這組）
+const WTINT = { zone: new Float32Array(4), on: new Float32Array(2),       // zone：黃光區 x0,z0,x1,z1；on：0＝俯瞰（不分區）、1＝人員視角（只用第一個數字；只有一個數字的話 three.js 會快取住、不更新）。用陣列，所有材質共用同一份
+  glsl: `
+uniform vec4 ohtZone; uniform vec2 ohtWalk;
+float ohtYellow(vec2 p) { vec2 a = smoothstep(vec2(-5.), vec2(5.), p - ohtZone.xy), b = smoothstep(vec2(-5.), vec2(5.), ohtZone.zw - p); return a.x * a.y * b.x * b.y; }
+` };
+{
+  const z = ZONES.find(q => q.name === YELLOW_ZONE), hw = FLOOR_W / 2, hd = FLOOR_D / 2;   // 黃光區：地板的那四分之一；靠外牆的兩邊往外推，牆邊才不會變淡
+  const l = z.cx < 0, t = z.zc < FLOOR_Z;
+  WTINT.zone.set([l ? -hw - 9 : 0, t ? FLOOR_Z - hd - 9 : FLOOR_Z, l ? 0 : hw + 9, t ? FLOOR_Z : FLOOR_Z + hd + 9]);
+  const C = THREE.ShaderChunk;
+  for (const k of ['standard', 'physical']) Object.assign(THREE.ShaderLib[k].uniforms, { ohtZone: { value: WTINT.zone }, ohtWalk: { value: WTINT.on } });
+  C.lights_pars_begin += '\n#ifdef STANDARD\n' + WTINT.glsl + '\n#endif\n';
+  C.lights_fragment_end += `
+#ifdef STANDARD
+  if (ohtWalk.x > 0.) {
+    vec2 wp = (cameraPosition - vViewPosition * mat3(viewMatrix)).xz;
+    #ifdef OHT_REAL
+      vec3 lit = mix(vec3(.97, 1., 1.02), vec3(1.52, .91, .17), ohtYellow(wp));      // 擬真：線性空間
+    #else
+      vec3 lit = mix(vec3(.98, 1., 1.01), vec3(1.16, .94, .36), ohtYellow(wp));
+    #endif
+    lit = mix(vec3(1.), lit, ohtWalk.x);
+    vec3 amb = lit * mix(1., 1.75, ohtWalk.x); lit *= mix(1., .85, ohtWalk.x);       // 整片天花板都是燈：從四面八方來的光多、單一方向的光少，側面才不會太暗
+    reflectedLight.directDiffuse *= lit; reflectedLight.directSpecular *= lit; reflectedLight.indirectDiffuse *= amb; reflectedLight.indirectSpecular *= amb;
+  }
+#endif`;
+}
+let walkLit = 0;
+function walkLight(dt) {                                                   // 進出人員視角時慢慢換光（大約 1 秒），不要突然跳
+  const to = walkOn ? 1 : 0; walkLit += (to - walkLit) * Math.min(1, dt * 4); if (Math.abs(to - walkLit) < .004) walkLit = to;
+  WTINT.on[0] = walkLit;
+}
+
+;
+
 // ===== realistic.js =====
 // realistic.js — 畫質「擬真」：讓整座廠看起來像真的東西（「設定 → 畫質 → 擬真」，最吃顯示卡，需要 WebGL2）
 //   只改「怎麼畫」，模型、模擬都不動；切回其他畫質就完全還原。做法：
@@ -3688,6 +3729,7 @@ if (!BENCH) (function () {
   `;
   const U = { tDepth: { value: null }, iProj: { value: new THREE.Matrix4() }, iView: { value: new THREE.Matrix4() }, proj: { value: new THREE.Matrix4() }, view: { value: new THREE.Matrix4() },
     px: { value: new THREE.Vector2() }, nearZ: { value: .25 }, farZ: { value: 900 }, tCol: { value: null }, tAO: { value: null }, tQ: { value: null }, tBloom: { value: null }, dir: { value: new THREE.Vector2() }, src: { value: null }, frame: { value: 0 }, pvp: { value: new THREE.Matrix4() }, tHist: { value: null }, keep: { value: 0 }, floorHalf: { value: new THREE.Vector2(FLOOR_W / 2, FLOOR_D / 2) } };
+  U.ohtZone = { value: null }; U.ohtWalk = { value: null }; U.inside = { value: 0 };
   const P = fs => new THREE.ShaderMaterial({ uniforms: U, vertexShader: VS, fragmentShader: HEAD + fs, depthTest: false, depthWrite: false, toneMapped: false });
   const pAO = P(`
     void main() {
@@ -3707,7 +3749,8 @@ if (!BENCH) (function () {
   const pBright = P('uniform sampler2D src; void main() { vec3 c = texture2D(src, vUv).rgb; float m = max(c.r, max(c.g, c.b)), s = m - min(c.r, min(c.g, c.b)); gl_FragColor = vec4(c * smoothstep(.8, 1., m) * (.3 + s), 1.); }');   // 主要是有顏色的燈，白色機台不要整片發光
   const pBlur = P('uniform sampler2D src; uniform vec2 dir; void main() { vec3 c = vec3(0.); float w = 0.; for (int i = -6; i <= 6; i++) { float k = exp(-float(i * i) / 14.); c += texture2D(src, vUv + dir * float(i)).rgb * k; w += k; } gl_FragColor = vec4(c / w, 1.); }');
   const pOut = P(`
-    uniform sampler2D tCol, tAO, tQ, tBloom; uniform vec2 floorHalf;
+    uniform sampler2D tCol, tAO, tQ, tBloom; uniform vec2 floorHalf; uniform float inside;
+    ${WTINT.glsl}
     void main() {
       float z = linZ(vUv); vec3 col = texture2D(tCol, vUv).rgb;
       float ao = 0., w = 0.;                                                         // 接觸陰影：深度接近的才一起平均，邊緣不會糊掉
@@ -3715,11 +3758,12 @@ if (!BENCH) (function () {
       ao /= w;
       vec3 vp = vPos(vUv, z), wp = (iView * vec4(vp, 1.)).xyz, cam = iView[3].xyz;
       if (z < farZ * .5 && abs(wp.y) < .012 + z * z * 6e-7 && abs(wp.x) < floorHalf.x && abs(wp.z) < floorHalf.y) {   // 亮面地板：沿著反射方向找畫面上打到什麼
-        vec3 v = normalize(wp - cam), rd = normalize(vec3(v.x, -v.y, v.z) + (vec3(ign(gl_FragCoord.xy + 5.), ign(gl_FragCoord.xy + 31.), ign(gl_FragCoord.xy + 67.)) - .5) * .035); float t = .06, dt = .09, hit = 0.; vec2 huv = vec2(0.); float j0 = ign(gl_FragCoord.xy); t += dt * j0;
+        vec3 v = normalize(wp - cam), rd = normalize(vec3(v.x, -v.y, v.z) + (vec3(ign(gl_FragCoord.xy + 5.), ign(gl_FragCoord.xy + 31.), ign(gl_FragCoord.xy + 67.)) - .5) * .035); float t = .06, dt = .09, hit = 0., open = 1.; vec2 huv = vec2(0.); float j0 = ign(gl_FragCoord.xy); t += dt * j0;
         for (int i = 0; i < 44; i++) {
+          if (inside > .5 && wp.y + rd.y * t > 10.3) break;                               // 到天花板了
           vec4 c = view * vec4(wp + rd * t, 1.); float rz = -c.z; vec4 s = proj * c; vec2 uv = s.xy / s.w * .5 + .5;
           if (rz < nearZ || uv.x < 0. || uv.x > 1. || uv.y < 0. || uv.y > 1.) break;
-          float d = rz - linZ(uv);
+          float d = rz - linZ(uv); if (d > 0.) open = 0.;
           if (d > .0 && d < dt * 1.6 + .12) {                                                // 打到了：在這一步裡再細找
             float a = t - dt, b = t; for (int k = 0; k < 5; k++) { float m = (a + b) * .5; vec4 q = view * vec4(wp + rd * m, 1.), e = proj * q; if (-q.z > linZ(e.xy / e.w * .5 + .5)) b = m; else a = m; }
             vec4 e = proj * (view * vec4(wp + rd * b, 1.)); huv = e.xy / e.w * .5 + .5; hit = b; break;
@@ -3731,6 +3775,12 @@ if (!BENCH) (function () {
           vec2 e = smoothstep(vec2(0.), vec2(.08), huv) * smoothstep(vec2(0.), vec2(.08), 1. - huv);
           vec3 rc = mix(texture2D(tCol, huv).rgb, texture2D(tQ, huv).rgb, clamp(hit * .5 + .25, 0., 1.));
           col = mix(col, rc, fr * e.x * e.y * exp(-hit * .09));
+        } else if (inside > .5 && open > .5 && rd.y > .02) {                                  // 沒打到東西：反射到天花板的燈（照 walk.js 的燈具排列算，越遠越霧）
+          float L = (${WLIT.y.toFixed(2)} - wp.y) / rd.y; vec2 c = (wp + rd * L).xz, pit = vec2(${WLIT.dx.toFixed(2)}, ${WLIT.dz.toFixed(2)});
+          vec2 q = abs(mod(c + floorHalf - vec2(${WLIT.x.toFixed(2)}, ${WLIT.z.toFixed(2)}) + pit * .5, pit) - pit * .5), hs = vec2(${(WLIT.w/2).toFixed(3)}, ${(WLIT.d/2).toFixed(3)}), sf = vec2(.08 + L * .004);
+          vec2 k = (1. - smoothstep(hs - sf * .5, hs + sf, q)) * min(vec2(1.), hs * 2. / (hs + sf));
+          vec2 far = 1. - smoothstep(floorHalf - 1., floorHalf, abs(c));
+          col += mix(vec3(.95, .98, 1.), vec3(1., .84, .4), ohtYellow(c)) * k.x * k.y * far.x * far.y * fr * 1.5 * (1. - col * .4);
         }
       }
       col *= mix(1., ao, z < farZ * .9 ? .85 : 0.);
@@ -3791,7 +3841,7 @@ if (!BENCH) (function () {
     renderer.setRenderTarget(T.main); renderer.render(scene, camera);
     _pm.copy(pm); _pm.elements[8] = e8; _pm.elements[9] = e9; _vp.multiplyMatrices(_pm, camera.matrixWorldInverse);   // 沒錯開的鏡頭：下一張對位用
     const upd = renderer.shadowMap.needsUpdate; renderer.shadowMap.needsUpdate = false;
-    U.tDepth.value = T.main.depthTexture; U.proj.value.copy(camera.projectionMatrix); U.iProj.value.copy(camera.projectionMatrix).invert(); U.frame.value = fr;
+    U.tDepth.value = T.main.depthTexture; U.proj.value.copy(camera.projectionMatrix); U.iProj.value.copy(camera.projectionMatrix).invert(); U.frame.value = fr; U.inside.value = inside ? 1 : 0; U.ohtZone.value = WTINT.zone; U.ohtWalk.value = WTINT.on;
     U.view.value.copy(camera.matrixWorldInverse); U.iView.value.copy(camera.matrixWorld); U.nearZ.value = camera.near; U.farZ.value = camera.far; U.px.value.set(1 / w, 1 / h);
     U.tCol.value = T.main.texture; U.tAO.value = T.ao.texture; U.tQ.value = T.q.texture; U.tBloom.value = T.b1.texture;
     pass(pAO, T.ao, null); pass(pDown, T.q, T.main.texture, 1 / w, 1 / h);
@@ -8142,33 +8192,27 @@ function exitWalk(instant) {
   document.getElementById('hint').textContent = '左鍵拖曳旋轉 · 右鍵平移 · 滾輪縮放 · 點擊天車跟隨';
 }
 // 天花板（只有人員視角才顯示，俯瞰時會擋住）：吊桿上端 10.5 m 的高度，白色 600 mm 天花板＋一排排燈具
-//   A 區（有微影 LITHO 機台）做成黃光區：燈具是黃光、天花板偏黃，區內再打幾盞黃色的燈，地面、機台都會染上黃光
-const YELLOW_ZONE = 'A';
+//   黃光區、白光區的光色和燈具排列在 walklight.js
 let walkCeil = null;
 function walkCeiling() {
   if (walkCeil) return walkCeil;
-  const z = ZONES.find(q => q.name === YELLOW_ZONE);
-  const yx0 = z.cx < 0 ? -FLOOR_W / 2 : 0, yz0 = z.zc < FLOOR_Z ? FLOOR_Z - FLOOR_D / 2 : FLOOR_Z;   // 黃光區：地板的那四分之一
-  const inYellow = (x, zz) => x >= yx0 && x < yx0 + FLOOR_W / 2 && zz >= yz0 && zz < yz0 + FLOOR_D / 2;
-  const tile = (bg, line) => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
-    g.fillStyle = bg; g.fillRect(0, 0, 128, 128); g.strokeStyle = line; g.lineWidth = 3; g.strokeRect(0, 0, 128, 128);
-    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
+  const tinted = m => { m.toneMapped = false; m.onBeforeCompile = s => {  // 天花板、燈具：也照所在的區換顏色（畫面上的顏色，不是線性空間）
+    s.uniforms.ohtZone = { value: WTINT.zone }; s.uniforms.ohtWalk = { value: WTINT.on };
+    s.vertexShader = 'varying vec2 vWp;\n' + s.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vec4 wq = vec4(transformed, 1.);\n#ifdef USE_INSTANCING\n wq = instanceMatrix * wq;\n#endif\n vWp = (modelMatrix * wq).xz;');
+    s.fragmentShader = 'varying vec2 vWp;\n' + WTINT.glsl + s.fragmentShader.replace('#include <encodings_fragment>', 'gl_FragColor.rgb *= mix(vec3(1.), ' + m.userData.yel + ', ohtYellow(vWp));\n#include <encodings_fragment>');
+  }; return m; };
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+  g.fillStyle = '#dde2e5'; g.fillRect(0, 0, 128, 128); g.strokeStyle = '#b9c0c5'; g.lineWidth = 4; g.strokeRect(0, 0, 128, 128);   // 比燈具暗一點：天花板是被地面反射的光照亮的，燈才會看起來在發光
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(FLOOR_W / 1.2, FLOOR_D / 1.2); t.anisotropy = renderer.capabilities.getMaxAnisotropy();
   walkCeil = new THREE.Group();
-  const white = tile('#f4f6f8', '#d5dade'); white.repeat.set(FLOOR_W / 1.2, FLOOR_D / 1.2);
-  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(FLOOR_W, FLOOR_D), new THREE.MeshBasicMaterial({ map: white, side: THREE.DoubleSide }));   // 不受光照影響，看起來就是白色
-  ceil.rotation.x = Math.PI / 2; ceil.position.set(0, 10.55, FLOOR_Z); walkCeil.add(ceil);
-  const yel = tile('#f7e7b4', '#ddc98a'); yel.repeat.set(FLOOR_W / 2 / 1.2, FLOOR_D / 2 / 1.2);
-  const yc = new THREE.Mesh(new THREE.PlaneGeometry(FLOOR_W / 2, FLOOR_D / 2), new THREE.MeshBasicMaterial({ map: yel, side: THREE.DoubleSide }));
-  yc.rotation.x = Math.PI / 2; yc.position.set(yx0 + FLOOR_W / 4, 10.54, yz0 + FLOOR_D / 4); walkCeil.add(yc);
-  const lamps = new THREE.InstancedMesh(new THREE.BoxGeometry(2.4, 0.04, 0.3), new THREE.MeshBasicMaterial({ color: 0xffffff }), 400), o = new THREE.Object3D();
-  const W = new THREE.Color(0xf8fafc), Y = new THREE.Color(0xffc23d); let n = 0;
-  for (let x = -FLOOR_W / 2 + 4; x < FLOOR_W / 2 - 2 && n < 400; x += 6) for (let zz = FLOOR_Z - FLOOR_D / 2 + 3; zz < FLOOR_Z + FLOOR_D / 2 - 2 && n < 400; zz += 4.8) {
-    o.position.set(x, 10.5, zz); o.updateMatrix(); lamps.setMatrixAt(n, o.matrix); lamps.setColorAt(n, inYellow(x, zz) ? Y : W); n++; }
-  lamps.count = n; walkCeil.add(lamps);
-  for (let i = 0; i < 3; i++) for (let k = 0; k < 2; k++) {                // 黃光區裡的黃色燈光（只在人員視角開）
-    const L = new THREE.PointLight(0xffb52e, 1.8, 38, 1.4);
-    L.position.set(yx0 + FLOOR_W / 2 * (i + 0.5) / 3, 9.5, yz0 + FLOOR_D / 2 * (k + 0.5) / 2); walkCeil.add(L);
-  }
+  const cm = new THREE.MeshBasicMaterial({ map: t, side: THREE.DoubleSide }); cm.userData.yel = 'vec3(1., .86, .43)';
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(FLOOR_W, FLOOR_D), tinted(cm));
+  ceil.rotation.x = Math.PI / 2; ceil.position.set(0, WLIT.y + .05, FLOOR_Z); walkCeil.add(ceil);
+  const lm = new THREE.MeshBasicMaterial({ color: 0xffffff }); lm.userData.yel = 'vec3(1., .9, .5)';
+  const lamps = new THREE.InstancedMesh(new THREE.BoxGeometry(WLIT.w, 0.04, WLIT.d), tinted(lm), 1000), o = new THREE.Object3D(); let n = 0;
+  for (let x = -FLOOR_W / 2 + WLIT.x; x < FLOOR_W / 2 - 2; x += WLIT.dx) for (let zz = FLOOR_Z - FLOOR_D / 2 + WLIT.z; zz < FLOOR_Z + FLOOR_D / 2 - 2; zz += WLIT.dz) {
+    o.position.set(x, WLIT.y, zz); o.updateMatrix(); lamps.setMatrixAt(n++, o.matrix); }
+  lamps.count = n; lamps.frustumCulled = false; walkCeil.add(lamps);
   walkCeil.visible = false; scene.add(walkCeil); return walkCeil;
 }
 // 鏡頭朝向；controls.target 放在前方 8 m（陰影範圍、遠近模型切換都用它當中心）
@@ -11411,6 +11455,7 @@ function loop(now) {
   alarmTick(paused ? 0 : dt * speed);
   updateLabelLod(dt);
   lifterLod(dt);                                                        // 跨樓層 Lifter：遠的時候不畫細節（lifter_station.js）
+  walkLight(dt);                                                        // 人員視角的黃光區、白光區（walk.js）
   if (walkOn) walkTick(dt);                                             // 人員視角：自己控制鏡頭
   else {
     if (orbitAnim) orbitFlyTick(dt);                                    // 從人員視角回俯瞰：慢慢飛回去（walk.js）
@@ -11421,7 +11466,7 @@ function loop(now) {
     controls.update();
   }
   if (window.LIFTER && LIFTER.pre) LIFTER.pre(dt);                       // 拿在手上的 Lifter 操作箱跟著鏡頭（要在鏡頭動完之後）
-  if (REALX.on) REALX.render(); else renderer.render(scene, camera);     // 擬真畫質多了後製（realistic.js）
+  if (REALX.on) REALX.render(); else renderer.render(scene, camera); WTINT.on[0] = 0;   // 分區光色只用在主畫面，教學等其他畫面不套；擬真畫質多了後製（realistic.js）
   if (window.LIFTER && LIFTER.post) LIFTER.post();                      // Lifter 操作箱的觸控螢幕（CSS3D，疊在 3D 畫面上）
   uiT += dt; if (uiT > 0.25) { uiT = 0; updateUI(); }
 }

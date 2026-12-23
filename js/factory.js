@@ -183,7 +183,7 @@ function makeNtb(seg, dc, zone) {
       const lx = i ? NTB_LX : -NTB_LX;
       const door = new THREE.Group(); door.position.set(lx,0,LC_Z-.035); vg.add(door);
       const pane = new THREE.Mesh(new THREE.BoxGeometry(.74,.86,.02), acrylicG); pane.position.set(0,1.46,0); door.add(pane);
-      [[0,1.895,.76,.035],[0,1.035,.76,.03]].forEach(([x,y,w,h]) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w,h,.035), doorFrame); b.position.set(x,y,0); door.add(b); });   // 窗框上下緣
+      [[0,1.895,.76,.035],[0,1.0175,.76,.065]].forEach(([x,y,w,h]) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w,h,.035), doorFrame); b.position.set(x,y,0); door.add(b); });   // 窗框上下緣；下緣伸到台面（0.988～0.997）以下一點，關門時才不會留縫
       [-.375,.375].forEach(x => { const b = new THREE.Mesh(new THREE.BoxGeometry(.02,.86,.03), doorFrame); b.position.set(x,1.46,0); door.add(b); });
       p.gate = 0; p.gateAccess = false; p.gateMesh = door;
     });
