@@ -120,6 +120,7 @@ function loop(now) {
   alarmTick(paused ? 0 : dt * speed);
   updateLabelLod(dt);
   lifterLod(dt);                                                        // 跨樓層 Lifter：遠的時候不畫細節（lifter_station.js）
+  walkLight(dt);                                                        // 人員視角的黃光區、白光區（walk.js）
   if (walkOn) walkTick(dt);                                             // 人員視角：自己控制鏡頭
   else {
     if (orbitAnim) orbitFlyTick(dt);                                    // 從人員視角回俯瞰：慢慢飛回去（walk.js）
@@ -130,7 +131,7 @@ function loop(now) {
     controls.update();
   }
   if (window.LIFTER && LIFTER.pre) LIFTER.pre(dt);                       // 拿在手上的 Lifter 操作箱跟著鏡頭（要在鏡頭動完之後）
-  if (REALX.on) REALX.render(); else renderer.render(scene, camera);     // 擬真畫質多了後製（realistic.js）
+  if (REALX.on) REALX.render(); else renderer.render(scene, camera); WTINT.on[0] = 0;   // 分區光色只用在主畫面，教學等其他畫面不套；擬真畫質多了後製（realistic.js）
   if (window.LIFTER && LIFTER.post) LIFTER.post();                      // Lifter 操作箱的觸控螢幕（CSS3D，疊在 3D 畫面上）
   uiT += dt; if (uiT > 0.25) { uiT = 0; updateUI(); }
 }

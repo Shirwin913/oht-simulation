@@ -108,33 +108,27 @@ function exitWalk(instant) {
   document.getElementById('hint').textContent = '左鍵拖曳旋轉 · 右鍵平移 · 滾輪縮放 · 點擊天車跟隨';
 }
 // 天花板（只有人員視角才顯示，俯瞰時會擋住）：吊桿上端 10.5 m 的高度，白色 600 mm 天花板＋一排排燈具
-//   A 區（有微影 LITHO 機台）做成黃光區：燈具是黃光、天花板偏黃，區內再打幾盞黃色的燈，地面、機台都會染上黃光
-const YELLOW_ZONE = 'A';
+//   黃光區、白光區的光色和燈具排列在 walklight.js
 let walkCeil = null;
 function walkCeiling() {
   if (walkCeil) return walkCeil;
-  const z = ZONES.find(q => q.name === YELLOW_ZONE);
-  const yx0 = z.cx < 0 ? -FLOOR_W / 2 : 0, yz0 = z.zc < FLOOR_Z ? FLOOR_Z - FLOOR_D / 2 : FLOOR_Z;   // 黃光區：地板的那四分之一
-  const inYellow = (x, zz) => x >= yx0 && x < yx0 + FLOOR_W / 2 && zz >= yz0 && zz < yz0 + FLOOR_D / 2;
-  const tile = (bg, line) => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
-    g.fillStyle = bg; g.fillRect(0, 0, 128, 128); g.strokeStyle = line; g.lineWidth = 3; g.strokeRect(0, 0, 128, 128);
-    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
+  const tinted = m => { m.toneMapped = false; m.onBeforeCompile = s => {  // 天花板、燈具：也照所在的區換顏色（畫面上的顏色，不是線性空間）
+    s.uniforms.ohtZone = { value: WTINT.zone }; s.uniforms.ohtWalk = { value: WTINT.on };
+    s.vertexShader = 'varying vec2 vWp;\n' + s.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vec4 wq = vec4(transformed, 1.);\n#ifdef USE_INSTANCING\n wq = instanceMatrix * wq;\n#endif\n vWp = (modelMatrix * wq).xz;');
+    s.fragmentShader = 'varying vec2 vWp;\n' + WTINT.glsl + s.fragmentShader.replace('#include <encodings_fragment>', 'gl_FragColor.rgb *= mix(vec3(1.), ' + m.userData.yel + ', ohtYellow(vWp));\n#include <encodings_fragment>');
+  }; return m; };
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+  g.fillStyle = '#dde2e5'; g.fillRect(0, 0, 128, 128); g.strokeStyle = '#b9c0c5'; g.lineWidth = 4; g.strokeRect(0, 0, 128, 128);   // 比燈具暗一點：天花板是被地面反射的光照亮的，燈才會看起來在發光
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(FLOOR_W / 1.2, FLOOR_D / 1.2); t.anisotropy = renderer.capabilities.getMaxAnisotropy();
   walkCeil = new THREE.Group();
-  const white = tile('#f4f6f8', '#d5dade'); white.repeat.set(FLOOR_W / 1.2, FLOOR_D / 1.2);
-  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(FLOOR_W, FLOOR_D), new THREE.MeshBasicMaterial({ map: white, side: THREE.DoubleSide }));   // 不受光照影響，看起來就是白色
-  ceil.rotation.x = Math.PI / 2; ceil.position.set(0, 10.55, FLOOR_Z); walkCeil.add(ceil);
-  const yel = tile('#f7e7b4', '#ddc98a'); yel.repeat.set(FLOOR_W / 2 / 1.2, FLOOR_D / 2 / 1.2);
-  const yc = new THREE.Mesh(new THREE.PlaneGeometry(FLOOR_W / 2, FLOOR_D / 2), new THREE.MeshBasicMaterial({ map: yel, side: THREE.DoubleSide }));
-  yc.rotation.x = Math.PI / 2; yc.position.set(yx0 + FLOOR_W / 4, 10.54, yz0 + FLOOR_D / 4); walkCeil.add(yc);
-  const lamps = new THREE.InstancedMesh(new THREE.BoxGeometry(2.4, 0.04, 0.3), new THREE.MeshBasicMaterial({ color: 0xffffff }), 400), o = new THREE.Object3D();
-  const W = new THREE.Color(0xf8fafc), Y = new THREE.Color(0xffc23d); let n = 0;
-  for (let x = -FLOOR_W / 2 + 4; x < FLOOR_W / 2 - 2 && n < 400; x += 6) for (let zz = FLOOR_Z - FLOOR_D / 2 + 3; zz < FLOOR_Z + FLOOR_D / 2 - 2 && n < 400; zz += 4.8) {
-    o.position.set(x, 10.5, zz); o.updateMatrix(); lamps.setMatrixAt(n, o.matrix); lamps.setColorAt(n, inYellow(x, zz) ? Y : W); n++; }
-  lamps.count = n; walkCeil.add(lamps);
-  for (let i = 0; i < 3; i++) for (let k = 0; k < 2; k++) {                // 黃光區裡的黃色燈光（只在人員視角開）
-    const L = new THREE.PointLight(0xffb52e, 1.8, 38, 1.4);
-    L.position.set(yx0 + FLOOR_W / 2 * (i + 0.5) / 3, 9.5, yz0 + FLOOR_D / 2 * (k + 0.5) / 2); walkCeil.add(L);
-  }
+  const cm = new THREE.MeshBasicMaterial({ map: t, side: THREE.DoubleSide }); cm.userData.yel = 'vec3(1., .86, .43)';
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(FLOOR_W, FLOOR_D), tinted(cm));
+  ceil.rotation.x = Math.PI / 2; ceil.position.set(0, WLIT.y + .05, FLOOR_Z); walkCeil.add(ceil);
+  const lm = new THREE.MeshBasicMaterial({ color: 0xffffff }); lm.userData.yel = 'vec3(1., .9, .5)';
+  const lamps = new THREE.InstancedMesh(new THREE.BoxGeometry(WLIT.w, 0.04, WLIT.d), tinted(lm), 1000), o = new THREE.Object3D(); let n = 0;
+  for (let x = -FLOOR_W / 2 + WLIT.x; x < FLOOR_W / 2 - 2; x += WLIT.dx) for (let zz = FLOOR_Z - FLOOR_D / 2 + WLIT.z; zz < FLOOR_Z + FLOOR_D / 2 - 2; zz += WLIT.dz) {
+    o.position.set(x, WLIT.y, zz); o.updateMatrix(); lamps.setMatrixAt(n++, o.matrix); }
+  lamps.count = n; lamps.frustumCulled = false; walkCeil.add(lamps);
   walkCeil.visible = false; scene.add(walkCeil); return walkCeil;
 }
 // 鏡頭朝向；controls.target 放在前方 8 m（陰影範圍、遠近模型切換都用它當中心）

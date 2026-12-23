@@ -147,6 +147,7 @@ if (!BENCH) (function () {
   `;
   const U = { tDepth: { value: null }, iProj: { value: new THREE.Matrix4() }, iView: { value: new THREE.Matrix4() }, proj: { value: new THREE.Matrix4() }, view: { value: new THREE.Matrix4() },
     px: { value: new THREE.Vector2() }, nearZ: { value: .25 }, farZ: { value: 900 }, tCol: { value: null }, tAO: { value: null }, tQ: { value: null }, tBloom: { value: null }, dir: { value: new THREE.Vector2() }, src: { value: null }, frame: { value: 0 }, pvp: { value: new THREE.Matrix4() }, tHist: { value: null }, keep: { value: 0 }, floorHalf: { value: new THREE.Vector2(FLOOR_W / 2, FLOOR_D / 2) } };
+  U.ohtZone = { value: null }; U.ohtWalk = { value: null }; U.inside = { value: 0 };
   const P = fs => new THREE.ShaderMaterial({ uniforms: U, vertexShader: VS, fragmentShader: HEAD + fs, depthTest: false, depthWrite: false, toneMapped: false });
   const pAO = P(`
     void main() {
@@ -166,7 +167,8 @@ if (!BENCH) (function () {
   const pBright = P('uniform sampler2D src; void main() { vec3 c = texture2D(src, vUv).rgb; float m = max(c.r, max(c.g, c.b)), s = m - min(c.r, min(c.g, c.b)); gl_FragColor = vec4(c * smoothstep(.8, 1., m) * (.3 + s), 1.); }');   // 主要是有顏色的燈，白色機台不要整片發光
   const pBlur = P('uniform sampler2D src; uniform vec2 dir; void main() { vec3 c = vec3(0.); float w = 0.; for (int i = -6; i <= 6; i++) { float k = exp(-float(i * i) / 14.); c += texture2D(src, vUv + dir * float(i)).rgb * k; w += k; } gl_FragColor = vec4(c / w, 1.); }');
   const pOut = P(`
-    uniform sampler2D tCol, tAO, tQ, tBloom; uniform vec2 floorHalf;
+    uniform sampler2D tCol, tAO, tQ, tBloom; uniform vec2 floorHalf; uniform float inside;
+    ${WTINT.glsl}
     void main() {
       float z = linZ(vUv); vec3 col = texture2D(tCol, vUv).rgb;
       float ao = 0., w = 0.;                                                         // 接觸陰影：深度接近的才一起平均，邊緣不會糊掉
@@ -174,11 +176,12 @@ if (!BENCH) (function () {
       ao /= w;
       vec3 vp = vPos(vUv, z), wp = (iView * vec4(vp, 1.)).xyz, cam = iView[3].xyz;
       if (z < farZ * .5 && abs(wp.y) < .012 + z * z * 6e-7 && abs(wp.x) < floorHalf.x && abs(wp.z) < floorHalf.y) {   // 亮面地板：沿著反射方向找畫面上打到什麼
-        vec3 v = normalize(wp - cam), rd = normalize(vec3(v.x, -v.y, v.z) + (vec3(ign(gl_FragCoord.xy + 5.), ign(gl_FragCoord.xy + 31.), ign(gl_FragCoord.xy + 67.)) - .5) * .035); float t = .06, dt = .09, hit = 0.; vec2 huv = vec2(0.); float j0 = ign(gl_FragCoord.xy); t += dt * j0;
+        vec3 v = normalize(wp - cam), rd = normalize(vec3(v.x, -v.y, v.z) + (vec3(ign(gl_FragCoord.xy + 5.), ign(gl_FragCoord.xy + 31.), ign(gl_FragCoord.xy + 67.)) - .5) * .035); float t = .06, dt = .09, hit = 0., open = 1.; vec2 huv = vec2(0.); float j0 = ign(gl_FragCoord.xy); t += dt * j0;
         for (int i = 0; i < 44; i++) {
+          if (inside > .5 && wp.y + rd.y * t > 10.3) break;                               // 到天花板了
           vec4 c = view * vec4(wp + rd * t, 1.); float rz = -c.z; vec4 s = proj * c; vec2 uv = s.xy / s.w * .5 + .5;
           if (rz < nearZ || uv.x < 0. || uv.x > 1. || uv.y < 0. || uv.y > 1.) break;
-          float d = rz - linZ(uv);
+          float d = rz - linZ(uv); if (d > 0.) open = 0.;
           if (d > .0 && d < dt * 1.6 + .12) {                                                // 打到了：在這一步裡再細找
             float a = t - dt, b = t; for (int k = 0; k < 5; k++) { float m = (a + b) * .5; vec4 q = view * vec4(wp + rd * m, 1.), e = proj * q; if (-q.z > linZ(e.xy / e.w * .5 + .5)) b = m; else a = m; }
             vec4 e = proj * (view * vec4(wp + rd * b, 1.)); huv = e.xy / e.w * .5 + .5; hit = b; break;
@@ -190,6 +193,12 @@ if (!BENCH) (function () {
           vec2 e = smoothstep(vec2(0.), vec2(.08), huv) * smoothstep(vec2(0.), vec2(.08), 1. - huv);
           vec3 rc = mix(texture2D(tCol, huv).rgb, texture2D(tQ, huv).rgb, clamp(hit * .5 + .25, 0., 1.));
           col = mix(col, rc, fr * e.x * e.y * exp(-hit * .09));
+        } else if (inside > .5 && open > .5 && rd.y > .02) {                                  // 沒打到東西：反射到天花板的燈（照 walk.js 的燈具排列算，越遠越霧）
+          float L = (${WLIT.y.toFixed(2)} - wp.y) / rd.y; vec2 c = (wp + rd * L).xz, pit = vec2(${WLIT.dx.toFixed(2)}, ${WLIT.dz.toFixed(2)});
+          vec2 q = abs(mod(c + floorHalf - vec2(${WLIT.x.toFixed(2)}, ${WLIT.z.toFixed(2)}) + pit * .5, pit) - pit * .5), hs = vec2(${(WLIT.w/2).toFixed(3)}, ${(WLIT.d/2).toFixed(3)}), sf = vec2(.08 + L * .004);
+          vec2 k = (1. - smoothstep(hs - sf * .5, hs + sf, q)) * min(vec2(1.), hs * 2. / (hs + sf));
+          vec2 far = 1. - smoothstep(floorHalf - 1., floorHalf, abs(c));
+          col += mix(vec3(.95, .98, 1.), vec3(1., .84, .4), ohtYellow(c)) * k.x * k.y * far.x * far.y * fr * 1.5 * (1. - col * .4);
         }
       }
       col *= mix(1., ao, z < farZ * .9 ? .85 : 0.);
@@ -250,7 +259,7 @@ if (!BENCH) (function () {
     renderer.setRenderTarget(T.main); renderer.render(scene, camera);
     _pm.copy(pm); _pm.elements[8] = e8; _pm.elements[9] = e9; _vp.multiplyMatrices(_pm, camera.matrixWorldInverse);   // 沒錯開的鏡頭：下一張對位用
     const upd = renderer.shadowMap.needsUpdate; renderer.shadowMap.needsUpdate = false;
-    U.tDepth.value = T.main.depthTexture; U.proj.value.copy(camera.projectionMatrix); U.iProj.value.copy(camera.projectionMatrix).invert(); U.frame.value = fr;
+    U.tDepth.value = T.main.depthTexture; U.proj.value.copy(camera.projectionMatrix); U.iProj.value.copy(camera.projectionMatrix).invert(); U.frame.value = fr; U.inside.value = inside ? 1 : 0; U.ohtZone.value = WTINT.zone; U.ohtWalk.value = WTINT.on;
     U.view.value.copy(camera.matrixWorldInverse); U.iView.value.copy(camera.matrixWorld); U.nearZ.value = camera.near; U.farZ.value = camera.far; U.px.value.set(1 / w, 1 / h);
     U.tCol.value = T.main.texture; U.tAO.value = T.ao.texture; U.tQ.value = T.q.texture; U.tBloom.value = T.b1.texture;
     pass(pAO, T.ao, null); pass(pDown, T.q, T.main.texture, 1 / w, 1 / h);
