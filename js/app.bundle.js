@@ -2103,7 +2103,7 @@ function updateLifterUI() {
     put(box(0.12, 0.09, 0.12, mMotor), 0.24, cy - 0.21, 0, g);                                      // 迴轉馬達＋減速機
     const R = 0.34, rl = CEIL - CV_TOP + 0.24, ry = b + (CV_TOP - 0.24 + CEIL) / 2;
     [1, -1].forEach(d => { const cb = put(box(2 * Math.SQRT2 * R + 0.04, 0.04, 0.05, mSteel), 0, cy - 0.245, 0, g); cb.rotation.y = d * Math.PI / 4; });   // X 形底座
-    [[1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([a, c]) => put(box(0.04, rl, 0.04, mSteel), a * R, ry, c * R, g));   // 斜角吊桿
+    if (!EMB) [[1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([a, c]) => put(box(0.04, rl, 0.04, mSteel), a * R, ry, c * R, g));   // 斜角吊桿（主模擬不畫：太密會擋視線，底座直接架在平台底框上）
     put(label(name, 0.2, '#7fb6ee'), 0, cy - 0.45, 0.5, g);
     TRANS[f] = TRANS[f] || {};
     TRANS[f][key] = { rg, x, z, id: f + 'T' + key };
@@ -2340,12 +2340,19 @@ function updateLifterUI() {
     [tiles, grid].forEach(im => { im.instanceMatrix.needsUpdate = true; im.receiveShadow = true; scene.add(im); });
     // 吊架：天花板下來的 C 型鋼＋橫擔。[x, z, 橫擔方向, 吊桿離中心]；靠天車軌道那一側的吊桿都離軌道中心 0.4 m 以上
     //   （轉向機自己有斜角的四根吊桿，見 buildTransfer）
-    [[LD0 + 0.35, 0, 'z', 0.41], [TA_X, A0 + SEC_L + GAP / 2, 'x', 0.41], [(TA_X + TC_X) / 2, TB_Z, 'z', 0.36],
-      [TA_X, PE - 0.15, 'x', 0.41], [TC_X, PE - 0.15, 'x', 0.41]].forEach(([x, z, d, h]) => {
-      const cy = b + CV_TOP, rl = CEIL - CV_TOP + 0.2, ry = b + (CV_TOP - 0.2 + CEIL) / 2;
+    //   主模擬：只留四組共 8 根（B1、C1 尾端共用一支長橫擔），再加平台外側轉角（TRC）一根；一路接到主場景的天花板，頂端有固定座
+    const htop = EMB ? CUT - b : CEIL;
+    [[LD0 + 0.35, 0, 'z', 0.41], [TA_X, A0 + SEC_L + GAP / 2, 'x', 0.41], [(TA_X + TC_X) / 2, TB_Z, 'z', 0.36]].concat(EMB ? [[(TA_X + TC_X) / 2, PE - 0.15, 'x', (TC_X - TA_X) / 2 + 0.41]]
+      : [[TA_X, PE - 0.15, 'x', 0.41], [TC_X, PE - 0.15, 'x', 0.41]]).forEach(([x, z, d, h]) => {
+      const cy = b + CV_TOP, rl = htop - CV_TOP + 0.2, ry = b + (CV_TOP - 0.2 + htop) / 2;
       put(box(d === 'x' ? 2 * h + 0.04 : 0.05, 0.05, d === 'z' ? 2 * h + 0.04 : 0.05, mSteel), x, cy - 0.2, z);
-      [-1, 1].forEach(k => put(box(0.04, rl, 0.04, mSteel), d === 'x' ? x + k * h : x, ry, d === 'z' ? z + k * h : z));
+      [-1, 1].forEach(k => { const hx = d === 'x' ? x + k * h : x, hz = d === 'z' ? z + k * h : z; put(box(0.04, rl, 0.04, mSteel), hx, ry, hz);
+        if (EMB) put(box(0.16, 0.03, 0.16, mSteel), hx, CUT - 0.02, hz); });
     });
+    if (EMB) {                                                          // TRC 轉角那根：鎖在轉向機 X 形底座的外側端，離中心夠遠，轉的時候不會撞到
+      const hx = TC_X + 0.34, hz = TB_Z - 0.34, y0 = b + CV_TOP - 0.24;
+      put(box(0.04, htop - (y0 - b), 0.04, mSteel), hx, (y0 + b + htop) / 2, hz); put(box(0.16, 0.03, 0.16, mSteel), hx, CUT - 0.02, hz);
+    }
     // ---- 樓層門（往 -z 滑開）：門框、上方滑軌、門機 ----
     const dy = b + CV_TOP + 0.22;
     put(box(0.1, 0.1, 1.9, mFrame), SH + 0.06, b + CV_TOP + 0.8, -0.45);    // 上方滑軌
