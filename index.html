@@ -52,7 +52,8 @@
     <div class="row"><label style="flex:none;display:flex;align-items:center;gap:5px"><input type="checkbox" id="showLabels" checked>標籤</label>
       <label style="flex:none;display:flex;align-items:center;gap:5px"><input type="checkbox" id="xray">透視（看車殼裡面）</label></div>
     <div class="row"><label for="gfxLevel">畫質</label><select id="gfxLevel" style="flex:none"><option value="auto">自動</option><option value="real">擬真</option><option value="high">高</option><option value="mid">標準</option><option value="low">省電</option></select><span class="val" id="gfxFps" style="min-width:110px">–</span></div>
-    <div class="mut">沒有獨立顯卡的電腦選「標準」或「省電」會比較順；「自動」會依顯示卡和實際順暢度自己調整。「擬真」最像實物：有金屬質感、接觸陰影、地板倒影，要有獨立顯卡才順。</div>
+    <div class="mut">沒有獨立顯卡的電腦選「標準」或「省電」會比較順；「自動」會依顯示卡和實際順暢度自己調整。「擬真」最像實物：有金屬質感、接觸陰影、地板倒影，會照電腦速度自動調整細緻度。</div>
+    <div id="realTierRow"><div class="row"><label for="realTier">擬真細緻度</label><select id="realTier" style="flex:none"><option value="auto">自動</option><option value="0">最高</option><option value="1">高</option><option value="2">中</option><option value="3">低</option><option value="4">最低</option></select></div><div class="mut">每一級都有同樣的效果，越低越省顯示卡，畫面會柔一點。「自動」太慢就降一級，有餘裕再升回來。</div></div>
     <div class="row"><label style="flex:none;display:flex;align-items:center;gap:5px"><input type="checkbox" id="realLight" checked>寫實光影（環境反射、電影色調）</label></div>
     <div class="row"><label style="flex:none;display:flex;align-items:center;gap:5px"><input type="checkbox" id="idleSlow" checked>閒置時降速（省 GPU）</label></div>
     <div class="mut">15 秒沒動滑鼠／鍵盤：模擬執行中降到每秒 20 張畫面，暫停中降到每秒 5 張；一動滑鼠馬上恢復。畫質選「高」或「擬真」時不降速。</div>
@@ -225,7 +226,7 @@
   ];
   var dev = location.protocol === 'file:' || /[?&]dev\b/.test(location.search), t = Date.now();
   if (dev) files.forEach(function (f) { document.write('<script src="js/' + f + '?t=' + t + '"><\/script>'); });
-  else document.write('<script src="js/app.bundle.js?v=543453c48d69"><\/script>');
+  else document.write('<script src="js/app.bundle.js?v=b06b3e9c4c91"><\/script>');
 })();
 </script>
 </body>

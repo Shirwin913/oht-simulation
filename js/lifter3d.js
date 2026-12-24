@@ -480,7 +480,7 @@
     [tiles, grid].forEach(im => { im.instanceMatrix.needsUpdate = true; im.receiveShadow = true; scene.add(im); });
     // 吊架：天花板下來的 C 型鋼＋橫擔。[x, z, 橫擔方向, 吊桿離中心]；靠天車軌道那一側的吊桿都離軌道中心 0.4 m 以上
     //   （轉向機自己有斜角的四根吊桿，見 buildTransfer）
-    //   主模擬：只留四組共 8 根（B1、C1 尾端共用一支長橫擔），再加平台外側轉角（TRC）一根；一路接到主場景的天花板，頂端有固定座
+    //   主模擬：只留四組共 8 根（B1、C1 尾端共用一支長橫擔），再加平台外側兩個轉角（TRC、TRA）各一根；一路接到主場景的天花板，頂端有固定座
     const htop = EMB ? CUT - b : CEIL;
     [[LD0 + 0.35, 0, 'z', 0.41], [TA_X, A0 + SEC_L + GAP / 2, 'x', 0.41], [(TA_X + TC_X) / 2, TB_Z, 'z', 0.36]].concat(EMB ? [[(TA_X + TC_X) / 2, PE - 0.15, 'x', (TC_X - TA_X) / 2 + 0.41]]
       : [[TA_X, PE - 0.15, 'x', 0.41], [TC_X, PE - 0.15, 'x', 0.41]]).forEach(([x, z, d, h]) => {
@@ -489,10 +489,10 @@
       [-1, 1].forEach(k => { const hx = d === 'x' ? x + k * h : x, hz = d === 'z' ? z + k * h : z; put(box(0.04, rl, 0.04, mSteel), hx, ry, hz);
         if (EMB) put(box(0.16, 0.03, 0.16, mSteel), hx, CUT - 0.02, hz); });
     });
-    if (EMB) {                                                          // TRC 轉角那根：鎖在轉向機 X 形底座的外側端，離中心夠遠，轉的時候不會撞到
-      const hx = TC_X + 0.34, hz = TB_Z - 0.34, y0 = b + CV_TOP - 0.24;
+    if (EMB) [[TC_X, TB_Z], [TA_X, 0]].forEach(([tx, tz]) => {          // TRC、TRA 轉角各一根：鎖在轉向機 X 形底座的外側端，離中心夠遠，轉的時候不會撞到
+      const hx = tx + 0.34, hz = tz - 0.34, y0 = b + CV_TOP - 0.24;
       put(box(0.04, htop - (y0 - b), 0.04, mSteel), hx, (y0 + b + htop) / 2, hz); put(box(0.16, 0.03, 0.16, mSteel), hx, CUT - 0.02, hz);
-    }
+    });
     // ---- 樓層門（往 -z 滑開）：門框、上方滑軌、門機 ----
     const dy = b + CV_TOP + 0.22;
     put(box(0.1, 0.1, 1.9, mFrame), SH + 0.06, b + CV_TOP + 0.8, -0.45);    // 上方滑軌
