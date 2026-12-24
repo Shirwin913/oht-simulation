@@ -88,11 +88,13 @@ function gfxTick(now) {
   if (iv && now - gfxLast < iv - 2) return false;                          // 省電最多 30 FPS；閒置時再往下降
   gfxLast = iv ? Math.max(gfxLast + iv, now - iv) : now;                   // 用固定間隔往前推，平均剛好是上限（不會因為螢幕更新率對不齊掉成一半）
   gfxFrame++; if (!fpsT) fpsT = now;
-  renderer.shadowMap.needsUpdate = L.every > 0 && gfxFrame % L.every === 0;
+  const every = REALX.on ? REAL_TIERS[REALX.tier].every : L.every;
+  renderer.shadowMap.needsUpdate = every > 0 && gfxFrame % every === 0;
   if (renderer.shadowMap.needsUpdate) fitShadow();
   fpsN++; if (now - fpsT >= 1000) {
     GFX.fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now;
-    const el = document.getElementById('gfxFps'); if (el) el.textContent = `${GFX.fps} FPS（${REALX.on ? '擬真' : GFX_LEVELS[GFX.level].name}${idleFps(now) ? '・閒置' : ''}）`;
+    const el = document.getElementById('gfxFps'); if (el) el.textContent = `${GFX.fps} FPS（${REALX.on ? '擬真・' + REAL_TIERS[REALX.tier].name : GFX_LEVELS[GFX.level].name}${idleFps(now) ? '・閒置' : ''}）`;
+    if (!idleFps(now) && REALX.on) REALX.tune(now, GFX.fps);                // 擬真的細緻度：依實際速度調整（realistic.js）
     // 自動：開場 5 秒後，連續 4 秒低於 25 FPS 就降一級（只降不升，避免一直跳）
     if (GFX.pref === 'auto' && now > 5000 && GFX.level !== 'low' && !document.hidden && !idleFps(now) && GFX.fps < 25) {   // 閒置降速時不算卡
       if (++fpsLow >= 4) { fpsLow = 0; const nx = GFX.level === 'high' ? 'mid' : 'low'; applyGfx(nx, `🖥 畫面太卡（${GFX.fps} FPS），畫質自動降為「${GFX_LEVELS[nx].name}」`); }
@@ -103,7 +105,7 @@ function gfxTick(now) {
 function loop(now) {
   requestAnimationFrame(loop);
   if (!gfxTick(now || performance.now())) return;
-  const dt = Math.min(clock.getDelta(), 0.1);
+  const t0 = performance.now(), dt = Math.min(clock.getDelta(), 0.1);
   if (!paused) {
     const sd = dt * speed, n = Math.max(1, Math.ceil(sd / 0.04)), h = sd / n;
     for (let i = 0; i < n; i++) {
@@ -134,6 +136,7 @@ function loop(now) {
   if (REALX.on) REALX.render(); else renderer.render(scene, camera); WTINT.on[0] = 0;   // 分區光色只用在主畫面，教學等其他畫面不套；擬真畫質多了後製（realistic.js）
   if (window.LIFTER && LIFTER.post) LIFTER.post();                      // Lifter 操作箱的觸控螢幕（CSS3D，疊在 3D 畫面上）
   uiT += dt; if (uiT > 0.25) { uiT = 0; updateUI(); }
+  REALX.cpu += (performance.now() - t0 - REALX.cpu) * .1;
 }
 eventTick();
 log('模擬開始：' + vehicles.length + ' 台天車上線');

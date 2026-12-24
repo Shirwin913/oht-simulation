@@ -458,7 +458,7 @@ const FOUP_FAR = { high: 40, mid: 28, low: 18 };
 let foupLodTime = -1e9;
 function updateFoupLod(now) {
   if (now - foupLodTime < 300) return; foupLodTime = now;
-  const r = FOUP_FAR[GFX.level] || 28, cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
+  const r = REALX.on ? REAL_TIERS[REALX.tier].foup : FOUP_FAR[GFX.level] || 28, cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
   for (const f of FB.foups.values()) {
     const e = f.worldMatrix && f.worldMatrix.elements; if (!e || e[15] === 0) continue;
     const d = Math.hypot(e[12] - cx, e[13] - cy, e[14] - cz), want = f.lodFar ? d > r - 4 : d > r + 4;
@@ -472,7 +472,7 @@ function updateDetailedWafers() {
   const bank=waferDetail, now=performance.now(), power=GFX.level==='power' || GFX.level==='low';
   if (now-bank.time > 250) {
     bank.time=now;
-    const radius = GFX.level==='high' ? 28 : 18;
+    const radius = REALX.on ? Math.min(28, REAL_TIERS[REALX.tier].foup) : GFX.level==='high' ? 28 : 18;
     const candidates = power ? [] : [...FB.foups.values()].filter(f=>!['cart','outside'].includes(f.state) && f.worldMatrix && f.worldMatrix.elements[15]!==0)
       .map(f=>({f,d:Math.hypot(f.worldMatrix.elements[12]-camera.position.x,f.worldMatrix.elements[13]-camera.position.y,f.worldMatrix.elements[14]-camera.position.z)}))
       .filter(o=>o.d<radius).sort((a,b)=>a.d-b.d).slice(0,32).map(o=>o.f);
